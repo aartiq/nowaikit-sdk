@@ -40,6 +40,18 @@ export type {
 export { waitForJob, callToolAndWait, isJobHandle, isTerminalJobStatus, parseToolOutput } from './jobs.js';
 export type { JobView, JobStatus, ToolCaller, WaitForJobOptions } from './jobs.js';
 
+// v2.3.0: agent framework tools and the hosted gateway as a remote MCP server
+export {
+  createServiceNowTools, defineTool, runTool, toAnthropicTools, runAnthropicToolUses, toClaudeAgentSdk,
+  toOpenAIAgentsTools, toAiSdkTools, gatewayMcpConfig, jsonSchemaToZod, zodShape, ANTHROPIC_MCP_CONNECTOR_BETA,
+} from './agents.js';
+export type {
+  AgentTool, JsonObjectSchema, JsonSchemaProperty, ServiceNowToolName, ServiceNowToolOptions, AnthropicToolDefinition,
+  AnthropicToolUseBlock, AnthropicToolResultBlock, ClaudeAgentSdkHelpers, OpenAIAgentsHelpers, AiSdkHelpers, ZodLike,
+  GatewayMcpOptions, QueryRecordsInput, GetRecordInput, AggregateInput, SearchKnowledgeInput, CreateIncidentInput,
+  UpdateIncidentInput,
+} from './agents.js';
+
 // Re-export all types
 export type {
   // Core

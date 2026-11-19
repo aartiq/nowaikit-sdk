@@ -49,6 +49,10 @@
     "./jobs": {
       "import": "./dist/jobs.js",
       "types": "./dist/jobs.d.ts"
+    },
+    "./agents": {
+      "import": "./dist/agents.js",
+      "types": "./dist/agents.d.ts"
     }
   },
   "files": [
