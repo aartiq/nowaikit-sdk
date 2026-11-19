@@ -52,6 +52,16 @@ export type {
   UpdateIncidentInput,
 } from './agents.js';
 
+// v2.3.0: ATF and Instance Scan through the CI/CD API
+export {
+  getCicdProgress, cancelCicdProgress, waitForCicdProgress, isFinalCicdStatus, runAtfSuite, getAtfSuiteResults,
+  runAtfSuiteAndWait, startInstanceScan, getScanResult, waitForInstanceScan, runInstanceScan, listScanFindings,
+} from './platform.js';
+export type {
+  CicdStatus, CicdProgress, WaitOptions, AtfRunOptions, AtfRunStart, AtfSuiteSummary, ScanType, ScanSpec, ScanStart,
+  ScanResult, ScanOutcome, ScanFinding,
+} from './platform.js';
+
 // Re-export all types
 export type {
   // Core
