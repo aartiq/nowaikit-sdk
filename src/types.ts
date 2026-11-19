@@ -839,23 +839,57 @@ export interface NaturalLanguageUpdateParams {
 
 // ─── Batch API Types ──────────────────────────────────────────────────────────
 
+export interface BatchHeader {
+  name: string;
+  value: string;
+}
+
 export interface BatchRequestItem {
   id?: string;
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  /** Path such as /api/now/table/incident, or a full instance URL. */
   url: string;
-  headers?: Record<string, string>;
+  /** Extra headers, as an object or a name/value array. JSON Content-Type and Accept are added by default. */
+  headers?: Record<string, string> | BatchHeader[];
+  /** Object (sent as JSON) or string. The SDK Base64-encodes it for you. */
   body?: unknown;
+  /** Leave response headers out of this sub-response. */
+  excludeResponseHeaders?: boolean;
+}
+
+/** One sub-request exactly as the Batch API receives it. */
+export interface BatchRestRequest {
+  id: string;
+  method: string;
+  url: string;
+  headers: BatchHeader[];
+  /** Base64-encoded body. */
+  body?: string;
+  exclude_response_headers?: boolean;
 }
 
 export interface BatchResponseItem {
   id?: string;
+  /** HTTP status of the sub-request. 0 means ServiceNow did not run it. */
   status_code: number;
+  status_text?: string;
   headers?: Record<string, string>;
+  /** Decoded, JSON-parsed body. */
   body: unknown;
   error?: string;
 }
 
+/** Raw Batch API response. Bodies are Base64 strings until parseBatchResponse decodes them. */
 export interface BatchResponse {
-  serviced_requests: BatchResponseItem[];
-  unserviced_requests?: BatchRequestItem[];
+  batch_request_id?: string;
+  serviced_requests: Array<{
+    id: string;
+    status_code: number;
+    status_text?: string;
+    headers?: BatchHeader[];
+    body?: string;
+    body_encoding?: string;
+    execution_time?: number;
+  }>;
+  unserviced_requests?: Array<string | { id: string }>;
 }

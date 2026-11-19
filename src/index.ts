@@ -6,7 +6,7 @@ export { InstanceManager } from './instances.js';
 export type { InstanceEntry } from './instances.js';
 export { ServiceNowError } from './errors.js';
 export { validateTableName, validateSysId, validateQuery, sanitizeUrlParam } from './helpers.js';
-export { buildBatchPayload, parseBatchResponse } from './batch.js';
+export { buildBatchPayload, parseBatchResponse, BATCH_MAX_REQUESTS } from './batch.js';
 
 // v2.0.0 modules
 export { A2AClient } from './a2a.js';
@@ -66,6 +66,8 @@ export type {
   BatchRequestItem,
   BatchResponseItem,
   BatchResponse,
+  BatchHeader,
+  BatchRestRequest,
   // Platform
   GetRecordParams,
   GetUserParams,

@@ -20,7 +20,7 @@ import type {
 } from './types.js';
 import { ServiceNowError } from './errors.js';
 import { validateTableName, validateSysId, validateQuery } from './helpers.js';
-import { buildBatchPayload, parseBatchResponse } from './batch.js';
+import { buildBatchPayload, parseBatchResponse, BATCH_MAX_REQUESTS } from './batch.js';
 import { base64Encode, base64FromBytes, bytesFromBase64 } from './encoding.js';
 
 /** Minimal view of response headers the client reads. */
@@ -951,28 +951,29 @@ export class ServiceNowClient {
     await this.authenticate();
     const url = `${this.baseUrl}/api/now/v1/batch`;
 
-    // ServiceNow caps batches at 50 operations — transparently chunk larger sets.
-    const CHUNK = 50;
-    if (requests.length > CHUNK) {
-      logger.info(`Auto-chunking ${requests.length} operations into batches of ${CHUNK}`);
-      const all: BatchResponseItem[] = [];
-      for (let i = 0; i < requests.length; i += CHUNK) {
-        const chunk = requests.slice(i, i + CHUNK);
-        const payload = buildBatchPayload(chunk);
+    // ServiceNow caps batches at 50 operations, so larger sets are sent in chunks.
+    const chunks: BatchRequestItem[][] = [];
+    for (let i = 0; i < requests.length; i += BATCH_MAX_REQUESTS) chunks.push(requests.slice(i, i + BATCH_MAX_REQUESTS));
+    if (chunks.length === 0) chunks.push([]); // let buildBatchPayload report the empty batch
+    if (chunks.length > 1) logger.info(`Splitting ${requests.length} operations into batches of ${BATCH_MAX_REQUESTS}`);
+
+    const all: BatchResponseItem[] = [];
+    try {
+      for (let c = 0; c < chunks.length; c++) {
+        const offset = c * BATCH_MAX_REQUESTS;
+        // Give every sub-request a stable id so results line up with the input across chunks.
+        const withIds = chunks[c].map((r, i) => ({ ...r, id: r.id || `req_${offset + i}` }));
+        const payload = buildBatchPayload(withIds, `nowaikit_${Date.now()}_${c}`);
+        logger.info(`Executing batch request with ${withIds.length} operations`);
         const response = await this.request<any>(url, { method: 'POST', body: JSON.stringify(payload) });
-        all.push(...parseBatchResponse(response));
+        const parsed = parseBatchResponse(response);
+        // ServiceNow may return sub-responses in any order; put them back in request order.
+        const byId = new Map(parsed.map((p) => [p.id, p]));
+        for (const r of withIds) {
+          all.push(byId.get(r.id) ?? { id: r.id, status_code: 0, body: null, error: 'No response for this request' });
+        }
       }
       return all;
-    }
-
-    const payload = buildBatchPayload(requests);
-    logger.info(`Executing batch request with ${requests.length} operations`);
-    try {
-      const response = await this.request<any>(url, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      return parseBatchResponse(response);
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
       throw new ServiceNowError(
@@ -987,7 +988,8 @@ export class ServiceNowClient {
    */
   async batchRequest(operations: Array<{ id: string; method: string; url: string; body?: any }>): Promise<any> {
     const requests: BatchRequestItem[] = operations.map(op => ({
-      method: op.method as 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+      id: op.id,
+      method: op.method.toUpperCase() as 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
       url: op.url,
       body: op.body,
     }));
@@ -1000,6 +1002,7 @@ export class ServiceNowClient {
         id: operations[i].id,
         status_code: r.status_code,
         body: r.body,
+        ...(r.error ? { error: r.error } : {}),
       })),
     };
   }
