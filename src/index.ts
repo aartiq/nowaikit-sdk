@@ -16,6 +16,7 @@ export type { SSEEvent } from './streaming.js';
 export { generateCodeVerifier, generateCodeChallenge, buildAuthorizationUrl, exchangeCodeForTokens } from './oauth-pkce.js';
 export { SchemaCache } from './cache.js';
 export { NowAssistClient } from './now-assist.js';
+export type { NowAssistSkillList, NowAssistSkillRun, AiSearchResult } from './now-assist.js';
 export type { NowConfig, FluentComponent, UxAppRoute, FluentDataBroker } from './fluent-types.js';
 
 // v2.2.0 modules (NowAIKit 5.0 surfaces)
@@ -46,6 +47,8 @@ export type {
   ServiceNowConfig,
   OAuthGrantType,
   RequestHooks,
+  ExecuteScriptOptions,
+  ScriptExecResult,
   QueryRecordsParams,
   QueryRecordsResponse,
   ServiceNowRecord,

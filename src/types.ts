@@ -53,6 +53,36 @@ export interface ServiceNowConfig {
   hooks?: RequestHooks;
   /** Invoked whenever new OAuth tokens are obtained, so callers can persist them. */
   onTokenRefresh?: (tokens: { accessToken: string; refreshToken?: string; expiresAt: number }) => void;
+  /**
+   * Path of an optional Scripted REST API that runs server scripts (for example "/api/x_acme/exec").
+   * When set, executeScript() posts `{ script, scope }` to it. Falls back to the SCRIPT_EXEC_ENDPOINT
+   * environment variable. Without it, executeScript() uses a one-time scheduled job.
+   */
+  scriptExecEndpoint?: string;
+}
+
+// ─── Server-side scripts ────────────────────────────────────────────────────────
+
+export interface ExecuteScriptOptions {
+  /** How long to wait for the scheduled job to report back (default 90000 ms). */
+  timeoutMs?: number;
+  /** How often to check for the result (default 3000 ms). */
+  pollIntervalMs?: number;
+}
+
+export interface ScriptExecResult {
+  status: number;
+  /** False when the script threw. */
+  ok: boolean;
+  /** The script's return value (scripts are wrapped in a function, so `return x` works). */
+  result: unknown;
+  /** The error message when the script threw. */
+  error: string | null;
+  /** Same as `result`. Kept for code written against 2.2 and earlier. */
+  output: unknown;
+  scope: string;
+  /** Which path ran the script. */
+  via: 'endpoint' | 'scheduled-job';
 }
 
 // ─── Schema / Dictionary ───────────────────────────────────────────────────────

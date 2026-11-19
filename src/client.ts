@@ -15,37 +15,16 @@ import type {
   AttachmentMeta,
   ImportSetResult,
   InstanceStats,
+  ExecuteScriptOptions,
+  ScriptExecResult,
 } from './types.js';
 import { ServiceNowError } from './errors.js';
 import { validateTableName, validateSysId, validateQuery } from './helpers.js';
 import { buildBatchPayload, parseBatchResponse } from './batch.js';
+import { base64Encode, base64FromBytes, bytesFromBase64 } from './encoding.js';
 
-/** Browser- and Node-safe base64 encode of a UTF-8 string. */
-function base64Encode(input: string): string {
-  if (typeof Buffer !== 'undefined') return Buffer.from(input, 'utf8').toString('base64');
-  // Browser fallback
-  // eslint-disable-next-line no-undef
-  return btoa(unescape(encodeURIComponent(input)));
-}
-
-/** Browser- and Node-safe base64 encode of binary bytes. */
-function base64FromBytes(bytes: Uint8Array): string {
-  if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  // eslint-disable-next-line no-undef
-  return btoa(binary);
-}
-
-/** Browser- and Node-safe base64 decode to bytes. */
-function bytesFromBase64(b64: string): Uint8Array {
-  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'));
-  // eslint-disable-next-line no-undef
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
-}
+/** Minimal view of response headers the client reads. */
+type ResponseHeaders = { get(name: string): string | null };
 
 /** Simple logger that writes to stderr (non-intrusive for MCP/CLI). */
 const logger = {
@@ -76,6 +55,7 @@ export class ServiceNowClient {
   private refreshToken?: string;
   private hooks?: RequestHooks;
   private onTokenRefresh?: ServiceNowConfig['onTokenRefresh'];
+  private scriptExecEndpoint?: string;
 
   constructor(config: ServiceNowConfig) {
     this.baseUrl = config.instanceUrl.replace(/\/$/, '');
@@ -83,14 +63,15 @@ export class ServiceNowClient {
     this.authMode = config.authMode || 'service-account';
     this.oauthConfig = config.oauth;
     this.basicConfig = config.basic;
-    this.maxRetries = config.maxRetries || 3;
-    this.retryDelayMs = config.retryDelayMs || 1000;
+    this.maxRetries = config.maxRetries ?? 3;
+    this.retryDelayMs = config.retryDelayMs ?? 1000;
     this.requestTimeoutMs = config.requestTimeoutMs || 30000;
     this.impersonateUserSysId = config.impersonateUserSysId;
     this.perUserBearerToken = config.perUserBearerToken;
     this.refreshToken = config.oauth?.refreshToken;
     this.hooks = config.hooks;
     this.onTokenRefresh = config.onTokenRefresh;
+    this.scriptExecEndpoint = config.scriptExecEndpoint;
   }
 
   /** Return the base instance URL. */
@@ -232,6 +213,11 @@ export class ServiceNowClient {
   // ─── HTTP Request Layer ────────────────────────────────────────────────────
 
   private async request<T>(url: string, options: RequestInit = {}): Promise<T> {
+    return (await this.requestWithMeta<T>(url, options)).data;
+  }
+
+  /** Same as request(), but also returns the response headers (X-Total-Count, Link, rate limits). */
+  private async requestWithMeta<T>(url: string, options: RequestInit = {}): Promise<{ data: T; headers: ResponseHeaders }> {
     let lastError: Error | undefined;
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
@@ -295,8 +281,10 @@ export class ServiceNowClient {
         }
 
         this.hooks?.onResponse?.({ url, status: response.status, durationMs: Date.now() - startedAt });
-        const data = await response.json();
-        return data as T;
+        // DELETE returns 204 with no body; don't treat that as a failure (and retry a delete that worked).
+        const emptyBody = response.status === 204 || response.headers?.get?.('content-length') === '0';
+        const data = emptyBody ? undefined : await response.json();
+        return { data: data as T, headers: response.headers };
       } catch (error) {
         lastError = error instanceof Error ? error : new Error('Unknown error');
 
@@ -1017,50 +1005,86 @@ export class ServiceNowClient {
   }
 
   /**
-   * Execute a server-side script via Background Script / Batch API.
+   * Run a server-side script and return its result.
+   *
+   * ServiceNow has no REST endpoint for background scripts, so this works the same way the
+   * NowAIKit MCP server does:
+   * 1. If `scriptExecEndpoint` (or SCRIPT_EXEC_ENDPOINT) points at a Scripted REST API you have
+   *    installed, the script is posted there.
+   * 2. Otherwise it runs as a one-time scheduled job (sysauto_script) created through the Table API.
+   *    The job writes its result to a temporary system property, then deletes itself. The SDK
+   *    polls for the property, reads it and deletes it. This path runs in the global scope and
+   *    needs write access to sysauto_script and sys_properties (admin in practice).
+   *
+   * The script is wrapped in a function, so a `return` statement becomes the result.
    */
-  async executeScript(script: string, scope?: string): Promise<any> {
+  async executeScript(script: string, scope?: string, options: ExecuteScriptOptions = {}): Promise<ScriptExecResult> {
+    if (!script || !script.trim()) throw new ServiceNowError('script is required', 'INVALID_REQUEST');
     await this.authenticate();
-    logger.info('Executing server-side script');
+    const scopeName = scope || 'global';
+    const endpoint = this.scriptExecEndpoint
+      ?? (typeof process !== 'undefined' ? process.env?.SCRIPT_EXEC_ENDPOINT : undefined);
 
+    if (endpoint) {
+      logger.info('Executing server-side script via the script exec endpoint');
+      const url = `${this.baseUrl}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
+      const response = await this.request<any>(url, { method: 'POST', body: JSON.stringify({ script, scope: scopeName }) });
+      const result = response && response.result !== undefined ? response.result : response;
+      return { status: 200, ok: true, result, error: null, output: result, scope: scopeName, via: 'endpoint' };
+    }
+
+    logger.info('Executing server-side script via a one-time scheduled job');
+    return this.executeViaScheduledJob(script, scopeName, options);
+  }
+
+  private async executeViaScheduledJob(script: string, scope: string, options: ExecuteScriptOptions): Promise<ScriptExecResult> {
+    const runId = `nwk_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e9).toString(36)}`;
+    const jobName = `NowAIKit exec ${runId}`;
+    const prop = `nowaikit.exec.${runId}`;
+    const wrapper =
+      `var __r, __e = null;\n` +
+      `try { __r = (function(){\n${script}\n})(); } catch (e) { __e = '' + e; }\n` +
+      `try { gs.setProperty(${JSON.stringify(prop)}, JSON.stringify({ ok: __e === null, result: (__r === undefined ? null : __r), error: __e })); } catch (ig) {}\n` +
+      `try { var __j = new GlideRecord('sysauto_script'); if (__j.get('name', ${JSON.stringify(jobName)})) { __j.active = false; __j.deleteRecord(); } } catch (ig) {}\n`;
+    const nowGmt = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+    let jobSysId: string | undefined;
     try {
-      const response = await this.request<any>(
-        `${this.baseUrl}/api/now/v1/batch`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            batch_request_id: `script_${Date.now()}`,
-            rest_requests: [{
-              id: 'script_exec',
-              method: 'POST',
-              url: '/api/now/table/sys_script_execution',
-              headers: [
-                { name: 'Content-Type', value: 'application/json' },
-                { name: 'Accept', value: 'application/json' },
-              ],
-              body: JSON.stringify({ script, scope: scope || 'global' }),
-            }],
-          }),
-        }
-      );
-
-      const results = response.serviced_requests || [];
-      if (results.length > 0) {
-        let body: any;
-        try {
-          body = typeof results[0].body === 'string' ? JSON.parse(results[0].body) : results[0].body;
-        } catch {
-          body = results[0].body;
-        }
-        return { status: results[0].status_code, output: body, scope: scope || 'global' };
-      }
-      return { status: 200, output: 'Script executed (no output captured)', scope: scope || 'global' };
-    } catch (error) {
-      if (error instanceof ServiceNowError) throw error;
+      const job = await this.createRecord('sysauto_script', {
+        name: jobName, script: wrapper, active: 'true', run_type: 'once', run_start: nowGmt, next_action: nowGmt,
+      });
+      jobSysId = typeof job?.sys_id === 'string' ? job.sys_id : undefined;
+    } catch (e) {
       throw new ServiceNowError(
-        `Script execution failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
-        'API_ERROR'
+        'Running a server script needs to create a one-time scheduled job (sysauto_script), but that ' +
+        `write was rejected: ${e instanceof Error ? e.message : String(e)}. ` +
+        'Use the Table API for data changes, run the script in ServiceNow (Scripts - Background), ' +
+        'or install a Scripted REST API for scripts and set scriptExecEndpoint.',
+        'SCRIPT_EXEC_UNAVAILABLE',
       );
     }
+
+    const timeoutMs = options.timeoutMs ?? 90_000;
+    const pollMs = options.pollIntervalMs ?? 3000;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, pollMs));
+      const res = await this.queryRecords({ table: 'sys_properties', query: `name=${prop}`, fields: 'sys_id,value', limit: 1 });
+      if (res.count > 0) {
+        const rec = res.records[0];
+        try { await this.deleteRecord('sys_properties', String(rec.sys_id)); } catch { /* leave it */ }
+        let parsed: { ok?: boolean; result?: unknown; error?: string | null };
+        try { parsed = JSON.parse(String(rec.value)); } catch { parsed = { ok: true, result: rec.value }; }
+        const ok = parsed.ok !== false;
+        const result = parsed.result ?? null;
+        return { status: 200, ok, result, error: parsed.error ?? null, output: result, scope, via: 'scheduled-job' };
+      }
+    }
+    throw new ServiceNowError(
+      `Script was scheduled (sysauto_script "${jobName}"${jobSysId ? ' ' + jobSysId : ''}) but did not report a ` +
+      `result within ${Math.round(timeoutMs / 1000)}s. The scheduler may be busy or instance hardening blocked it. ` +
+      'Check the job and system log on the instance.',
+      'SCRIPT_EXEC_TIMEOUT',
+    );
   }
 }
