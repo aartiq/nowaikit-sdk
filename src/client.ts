@@ -17,6 +17,11 @@ import type {
   InstanceStats,
   ExecuteScriptOptions,
   ScriptExecResult,
+  TableReadOptions,
+  TableWriteOptions,
+  QueryPageParams,
+  RecordPage,
+  IterateRecordsOptions,
 } from './types.js';
 import { ServiceNowError } from './errors.js';
 import { validateTableName, validateSysId, validateQuery } from './helpers.js';
@@ -38,6 +43,36 @@ const logger = {
     console.error(`[WARN] ${message}`);
   },
 };
+
+/** Build the common Table API read parameters. */
+function tableParams(opts: TableReadOptions): URLSearchParams {
+  const p = new URLSearchParams();
+  p.set('sysparm_exclude_reference_link', opts.excludeReferenceLink === false ? 'false' : 'true');
+  if (opts.fields) p.set('sysparm_fields', opts.fields);
+  if (opts.displayValue !== undefined) p.set('sysparm_display_value', String(opts.displayValue));
+  if (opts.view) p.set('sysparm_view', opts.view);
+  if (opts.queryNoDomain) p.set('sysparm_query_no_domain', 'true');
+  return p;
+}
+
+/** Query string for Table API writes ('' when there are no options). */
+function writeQuery(opts?: TableWriteOptions): string {
+  if (!opts) return '';
+  const p = new URLSearchParams();
+  if (opts.fields) p.set('sysparm_fields', opts.fields);
+  if (opts.displayValue !== undefined) p.set('sysparm_display_value', String(opts.displayValue));
+  if (opts.excludeReferenceLink !== undefined) p.set('sysparm_exclude_reference_link', String(opts.excludeReferenceLink));
+  if (opts.inputDisplayValue) p.set('sysparm_input_display_value', 'true');
+  if (opts.view) p.set('sysparm_view', opts.view);
+  const q = p.toString();
+  return q ? `?${q}` : '';
+}
+
+/** sys_id from a raw value or a display_value=all object. */
+function sysIdOf(v: unknown): string | undefined {
+  if (v && typeof v === 'object' && 'value' in v) return String((v as { value: unknown }).value);
+  return v ? String(v) : undefined;
+}
 
 export class ServiceNowClient {
   private baseUrl: string;
@@ -322,40 +357,34 @@ export class ServiceNowClient {
     if (params.query) validateQuery(params.query);
     await this.authenticate();
 
-    const queryParams = new URLSearchParams();
-    queryParams.set('sysparm_exclude_reference_link', 'true');
+    const queryParams = tableParams(params);
 
-    if (params.query) queryParams.set('sysparm_query', params.query);
-    if (params.fields) queryParams.set('sysparm_fields', params.fields);
-
-    if (params.limit !== undefined) {
-      queryParams.set('sysparm_limit', Math.min(params.limit, 1000).toString());
-    } else {
-      queryParams.set('sysparm_limit', '10');
-    }
-
-    if (params.offset !== undefined) queryParams.set('sysparm_offset', params.offset.toString());
-
+    let query = params.query || '';
     if (params.orderBy) {
-      if (params.orderBy.startsWith('-')) {
-        const field = params.orderBy.substring(1);
-        // ServiceNow descending syntax is ORDERBYDESC<field> (not ORDERBY<field>^ORDERBYDESC).
-        queryParams.set('sysparm_query',
-          params.query ? `${params.query}^ORDERBYDESC${field}` : `ORDERBYDESC${field}`
-        );
-      } else {
-        queryParams.set('sysparm_query',
-          params.query ? `${params.query}^ORDERBY${params.orderBy}` : `ORDERBY${params.orderBy}`
-        );
-      }
+      // ServiceNow descending syntax is ORDERBYDESC<field> (not ORDERBY<field>^ORDERBYDESC).
+      const clause = params.orderBy.startsWith('-') ? `ORDERBYDESC${params.orderBy.substring(1)}` : `ORDERBY${params.orderBy}`;
+      query = query ? `${query}^${clause}` : clause;
     }
+    if (query) queryParams.set('sysparm_query', query);
+
+    queryParams.set('sysparm_limit', params.limit !== undefined ? Math.min(params.limit, 1000).toString() : '10');
+    if (params.offset !== undefined) queryParams.set('sysparm_offset', params.offset.toString());
+    if (params.noCount) queryParams.set('sysparm_no_count', 'true');
 
     const url = `${this.baseUrl}/api/now/table/${params.table}?${queryParams.toString()}`;
     logger.info(`Querying table: ${params.table}`);
 
     try {
-      const response = await this.request<ServiceNowApiResponse<ServiceNowRecord[]>>(url);
-      return { count: response.result.length, records: response.result };
+      const { data, headers } = await this.requestWithMeta<ServiceNowApiResponse<ServiceNowRecord[]>>(url);
+      const records = data?.result ?? [];
+      // With sysparm_no_count ServiceNow still sends X-Total-Count, but it only counts this page.
+      const totalHeader = params.noCount ? null : headers?.get?.('x-total-count');
+      const total = totalHeader !== null && totalHeader !== undefined && totalHeader !== '' ? Number(totalHeader) : undefined;
+      return {
+        count: records.length,
+        records,
+        ...(total !== undefined && Number.isFinite(total) ? { total } : {}),
+      };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
       throw new ServiceNowError(
@@ -363,6 +392,43 @@ export class ServiceNowClient {
         'QUERY_FAILED'
       );
     }
+  }
+
+  /**
+   * Fetch one page of records and say how to get the next one.
+   *
+   * Offset mode (default) uses sysparm_offset and keeps your orderBy. Keyset mode orders by
+   * sys_id and asks for `sys_id>` the last one seen, which stays fast deep into big tables and
+   * doesn't skip or repeat rows when records are added while you read.
+   *
+   * @example
+   * let page = await sn.queryPage({ table: 'cmdb_ci', mode: 'keyset', limit: 1000 });
+   * while (page.hasMore) page = await sn.queryPage({ table: 'cmdb_ci', mode: 'keyset', limit: 1000, cursor: page.nextCursor });
+   */
+  async queryPage(params: QueryPageParams): Promise<RecordPage> {
+    const limit = Math.min(params.limit ?? 100, 1000);
+    const { mode = 'offset', cursor, ...rest } = params;
+
+    if (mode === 'keyset') {
+      if (params.orderBy && params.orderBy.replace(/^-/, '') !== 'sys_id') {
+        throw new ServiceNowError('Keyset paging orders by sys_id, so orderBy cannot be used with it. Use offset mode instead.', 'INVALID_REQUEST');
+      }
+      if (cursor) validateSysId(cursor);
+      if (params.offset) throw new ServiceNowError('Keyset paging uses cursor, not offset', 'INVALID_REQUEST');
+      const parts = [params.query, cursor ? `sys_id>${cursor}` : '', 'ORDERBYsys_id'].filter(Boolean);
+      let fields = params.fields;
+      if (fields && !fields.split(',').map((f) => f.trim()).includes('sys_id')) fields = `${fields},sys_id`;
+      const res = await this.queryRecords({ ...rest, query: parts.join('^'), orderBy: undefined, fields, limit, offset: undefined });
+      const last = res.records[res.records.length - 1];
+      const lastId = last ? sysIdOf(last.sys_id) : undefined;
+      const hasMore = res.count === limit && !!lastId;
+      return { ...res, hasMore, ...(hasMore ? { nextCursor: lastId } : {}) };
+    }
+
+    const offset = params.offset ?? 0;
+    const res = await this.queryRecords({ ...rest, limit, offset });
+    const hasMore = res.total !== undefined ? offset + res.count < res.total : res.count === limit;
+    return { ...res, hasMore, ...(hasMore ? { nextOffset: offset + res.count } : {}) };
   }
 
   async getTableSchema(tableName: string): Promise<{ table: string; columns: Array<{ element: string; value_sample: unknown }> }> {
@@ -453,45 +519,65 @@ export class ServiceNowClient {
   }
 
   /**
-   * Async iterator that yields every record matching the query, transparently
-   * following pagination via sysparm_offset. Avoids the silent 1000-row cap of
-   * a single queryRecords() call.
+   * Async iterator over every record matching the query, page by page. Avoids the 1000-row cap
+   * of a single queryRecords() call. `params.limit` caps the total number of records yielded.
+   *
+   * The second argument is a page size (as in 2.2) or options: `{ pageSize, mode: 'keyset', signal }`.
+   * Use keyset mode for big exports (see queryPage).
    */
-  async *iterateRecords(params: QueryRecordsParams, pageSize = 1000): AsyncGenerator<ServiceNowRecord, void, unknown> {
-    let offset = params.offset ?? 0;
+  async *iterateRecords(params: QueryRecordsParams, pageSizeOrOptions: number | IterateRecordsOptions = 1000): AsyncGenerator<ServiceNowRecord, void, unknown> {
+    const opts: IterateRecordsOptions = typeof pageSizeOrOptions === 'number' ? { pageSize: pageSizeOrOptions } : pageSizeOrOptions;
+    const pageSize = Math.min(Math.max(opts.pageSize ?? 1000, 1), 1000);
+    const mode = opts.mode ?? 'offset';
     const hardLimit = params.limit;
     let yielded = 0;
+    let offset = params.offset ?? 0;
+    let cursor: string | undefined;
+    // The total count is only needed once; skip it on later pages.
+    let noCount = params.noCount;
+
     for (;;) {
+      if (opts.signal?.aborted) throw new ServiceNowError('Iteration aborted', 'ABORTED');
       const remaining = hardLimit !== undefined ? hardLimit - yielded : pageSize;
       if (remaining <= 0) return;
       const batchSize = Math.min(pageSize, remaining);
-      const { records } = await this.queryRecords({ ...params, limit: batchSize, offset });
-      if (records.length === 0) return;
-      for (const rec of records) {
+      const page = mode === 'keyset'
+        ? await this.queryPage({ ...params, limit: batchSize, offset: undefined, mode: 'keyset', cursor, noCount })
+        : await this.queryPage({ ...params, limit: batchSize, offset, mode: 'offset', noCount });
+      noCount = true;
+      for (const rec of page.records) {
         yield rec;
         yielded++;
         if (hardLimit !== undefined && yielded >= hardLimit) return;
       }
-      if (records.length < batchSize) return; // last page
-      offset += records.length;
+      if (page.records.length < batchSize || page.records.length === 0) return; // last page
+      if (mode === 'keyset') {
+        if (!page.nextCursor) return;
+        cursor = page.nextCursor;
+      } else {
+        offset += page.records.length;
+      }
     }
   }
 
-  /** Collect every matching record into an array (uses iterateRecords under the hood). */
-  async getAllRecords(params: QueryRecordsParams, pageSize = 1000): Promise<ServiceNowRecord[]> {
+  /** Collect every matching record into an array (uses iterateRecords). */
+  async getAllRecords(params: QueryRecordsParams, pageSizeOrOptions: number | IterateRecordsOptions = 1000): Promise<ServiceNowRecord[]> {
     const all: ServiceNowRecord[] = [];
-    for await (const rec of this.iterateRecords(params, pageSize)) all.push(rec);
+    for await (const rec of this.iterateRecords(params, pageSizeOrOptions)) all.push(rec);
     return all;
   }
 
-  async getRecord(table: string, sysId: string, fields?: string): Promise<ServiceNowRecord> {
+  /**
+   * Get one record. The third argument is a field list (as before) or read options such as
+   * `{ fields, displayValue: 'all' }`.
+   */
+  async getRecord(table: string, sysId: string, fieldsOrOptions?: string | TableReadOptions): Promise<ServiceNowRecord> {
     validateTableName(table);
     validateSysId(sysId);
     await this.authenticate();
 
-    const queryParams = new URLSearchParams();
-    queryParams.set('sysparm_exclude_reference_link', 'true');
-    if (fields) queryParams.set('sysparm_fields', fields);
+    const opts: TableReadOptions = typeof fieldsOrOptions === 'string' ? { fields: fieldsOrOptions } : (fieldsOrOptions ?? {});
+    const queryParams = tableParams(opts);
 
     const url = `${this.baseUrl}/api/now/table/${table}/${sysId}?${queryParams.toString()}`;
     logger.info(`Getting record from ${table}: ${sysId}`);
@@ -664,10 +750,10 @@ export class ServiceNowClient {
 
   // ─── CRUD ──────────────────────────────────────────────────────────────────
 
-  async createRecord(table: string, data: Record<string, any>): Promise<ServiceNowRecord> {
+  async createRecord(table: string, data: Record<string, any>, options?: TableWriteOptions): Promise<ServiceNowRecord> {
     validateTableName(table);
     await this.authenticate();
-    const url = `${this.baseUrl}/api/now/table/${table}`;
+    const url = `${this.baseUrl}/api/now/table/${table}${writeQuery(options)}`;
     try {
       const response = await this.request<ServiceNowApiResponse<ServiceNowRecord>>(url, { method: 'POST', body: JSON.stringify(data) });
       return response.result;
@@ -677,11 +763,11 @@ export class ServiceNowClient {
     }
   }
 
-  async updateRecord(table: string, sysId: string, data: Record<string, any>): Promise<ServiceNowRecord> {
+  async updateRecord(table: string, sysId: string, data: Record<string, any>, options?: TableWriteOptions): Promise<ServiceNowRecord> {
     validateTableName(table);
     validateSysId(sysId);
     await this.authenticate();
-    const url = `${this.baseUrl}/api/now/table/${table}/${sysId}`;
+    const url = `${this.baseUrl}/api/now/table/${table}/${sysId}${writeQuery(options)}`;
     try {
       const response = await this.request<ServiceNowApiResponse<ServiceNowRecord>>(url, { method: 'PATCH', body: JSON.stringify(data) });
       return response.result;

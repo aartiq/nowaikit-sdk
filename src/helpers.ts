@@ -49,3 +49,22 @@ export function validateQuery(query: string): string {
 export function sanitizeUrlParam(value: string): string {
   return encodeURIComponent(value);
 }
+
+/**
+ * Raw value of a field, whether the record was read with displayValue false, true or 'all'
+ * (where fields are `{ value, display_value }` objects).
+ */
+export function fieldValue(record: Record<string, unknown> | null | undefined, field: string): string | undefined {
+  const v = record?.[field];
+  if (v === null || v === undefined) return undefined;
+  if (typeof v === 'object' && 'value' in (v as object)) return String((v as { value: unknown }).value ?? '');
+  return String(v);
+}
+
+/** Display value of a field read with displayValue 'all' (falls back to the plain value). */
+export function fieldDisplayValue(record: Record<string, unknown> | null | undefined, field: string): string | undefined {
+  const v = record?.[field];
+  if (v === null || v === undefined) return undefined;
+  if (typeof v === 'object' && 'display_value' in (v as object)) return String((v as { display_value: unknown }).display_value ?? '');
+  return String(v);
+}

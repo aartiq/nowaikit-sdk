@@ -133,18 +133,80 @@ export interface InstanceStats {
   nodeName: string | null;
 }
 
-export interface QueryRecordsParams {
+/**
+ * sysparm_display_value: false returns raw values (default), true returns display values,
+ * 'all' returns `{ value, display_value }` objects for every field.
+ */
+export type DisplayValueMode = boolean | 'true' | 'false' | 'all';
+
+/** Table API read options shared by queries and single-record reads. */
+export interface TableReadOptions {
+  /** Comma-separated fields to return. */
+  fields?: string;
+  /** sysparm_display_value. Default false (raw values). */
+  displayValue?: DisplayValueMode;
+  /** sysparm_exclude_reference_link. Default true (no `link` on reference fields). */
+  excludeReferenceLink?: boolean;
+  /** sysparm_view: a UI view (for example "mobile") that decides which fields come back. */
+  view?: string;
+  /** sysparm_query_no_domain: include records from all domains you can access. */
+  queryNoDomain?: boolean;
+}
+
+/** Table API write options for createRecord and updateRecord. */
+export interface TableWriteOptions extends Omit<TableReadOptions, 'queryNoDomain'> {
+  /** sysparm_input_display_value: treat the values you send as display values (for example a user name for a reference). */
+  inputDisplayValue?: boolean;
+}
+
+export interface QueryRecordsParams extends TableReadOptions {
   table: string;
   query?: string;
-  fields?: string;
   limit?: number;
   orderBy?: string;
   offset?: number;
+  /** sysparm_no_count: skip the total count. Faster on big tables; `total` is then undefined. */
+  noCount?: boolean;
 }
 
 export interface QueryRecordsResponse {
+  /** Records in this response. */
   count: number;
   records: ServiceNowRecord[];
+  /** Total matching records, from the X-Total-Count header. Undefined when ServiceNow doesn't send it. */
+  total?: number;
+}
+
+/** Paging mode for large reads. */
+export type PagingMode = 'offset' | 'keyset';
+
+export interface QueryPageParams extends QueryRecordsParams {
+  /**
+   * 'offset' (default) pages with sysparm_offset and keeps your orderBy.
+   * 'keyset' orders by sys_id and continues after the last sys_id seen. It stays fast and
+   * stable on big tables that change while you read, but can't be combined with orderBy.
+   */
+  mode?: PagingMode;
+  /** Keyset mode: the `nextCursor` from the previous page. */
+  cursor?: string | null;
+}
+
+export interface RecordPage extends QueryRecordsResponse {
+  /** True when another page may exist. */
+  hasMore: boolean;
+  /** Offset mode: pass as `offset` for the next page. */
+  nextOffset?: number;
+  /** Keyset mode: pass as `cursor` for the next page. */
+  nextCursor?: string;
+}
+
+export interface IterateRecordsOptions {
+  /** Records per request (default 1000, max 1000). */
+  pageSize?: number;
+  /** Paging mode (default 'offset'). */
+  mode?: PagingMode;
+  /** Stop between pages when this signal aborts. */
+  signal?: AbortSignal;
 }
 
 export interface ServiceNowRecord {
