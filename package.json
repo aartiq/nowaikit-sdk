@@ -1,7 +1,7 @@
 {
   "name": "nowaikit-sdk",
-  "version": "2.2.0",
-  "description": "Lightweight ServiceNow REST API client \u2014 zero dependencies, TypeScript-first",
+  "version": "2.3.0",
+  "description": "Lightweight ServiceNow REST API client and agent tools: zero dependencies, TypeScript-first",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -86,7 +86,9 @@
     "rest-api",
     "sdk",
     "typescript",
-    "nowaikit"
+    "nowaikit",
+    "ai-agents",
+    "mcp"
   ],
   "author": "NowAIKit",
   "license": "MIT",

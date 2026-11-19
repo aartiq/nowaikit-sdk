@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.3.0] - 2026-11-19
+
+Agent framework tools, Table API options and the CI/CD helpers, plus fixes for features that never worked against a real instance.
+
+### Added
+- `nowaikit-sdk/agents`: `createServiceNowTools` gives a small, typed set of ServiceNow tools (query records, get record, aggregate, search knowledge, and with `write: true` create and update incident). Adapters hand them to the Claude Agent SDK, the Anthropic Messages API, the OpenAI Agents SDK and the Vercel AI SDK. `defineTool` adds your own. The SDK still has no runtime dependencies: you pass in the framework's own helpers.
+- `gatewayMcpConfig` returns the hosted NowAIKit gateway as a remote MCP server config for Anthropic's MCP connector, the Claude Agent SDK, OpenAI (Responses API and Agents SDK), the Vercel AI SDK and Google ADK.
+- `nowaikit-sdk/platform`: run ATF suites and wait for the counts (`runAtfSuiteAndWait`), run Instance Scans (`runInstanceScan`, full, point, suite, combo, scoped app and update set) and read results and findings. All through the CI/CD API.
+- Table API: `displayValue` (true, false or 'all'), `view`, `noCount`, `queryNoDomain` and `excludeReferenceLink` on reads, `inputDisplayValue` on writes, and `total` from the `X-Total-Count` header. `fieldValue` and `fieldDisplayValue` read either record shape.
+- Paging for big tables: `queryPage` returns the next offset or cursor, and `iterateRecords` and `getAllRecords` take `{ pageSize, mode: 'keyset', signal }`. Keyset mode pages by sys_id.
+- `NowAssistClient.getSkill` and `NowAssistClient.aiSearch`.
+
+### Changed
+- `executeScript` now runs scripts the way the NowAIKit MCP server does: through a Scripted REST API you configure with `scriptExecEndpoint`, or as a one-time scheduled job that reports its result and removes itself. The old version posted to a table that doesn't exist. The result now has `ok`, `result` and `error` (`output` is kept).
+- `NowAssistClient` reads skills from `sn_nowassist_skill_config` and runs them through `sn_one_extend.OneExtendUtil.execute()`. The `/api/now/now_assist/*` endpoints it used don't exist. `listSkills` now returns `{ count, skills }`. `createConversation` and `sendMessage` throw `NOT_SUPPORTED`, since ServiceNow has no REST API for them.
+- Batch API calls now match what ServiceNow accepts: a `batch_request_id`, headers as a name/value array and Base64 bodies. Response bodies are decoded, results keep request order, and requests ServiceNow didn't run are reported.
+
 ## [2.2.0] - 2026-11-19
 
 Helpers for the NowAIKit 5.0 surfaces.
