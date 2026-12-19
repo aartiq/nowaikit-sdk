@@ -1,8 +1,8 @@
 # Changelog
 
-## [2.3.0] - 2026-11-19
+## [2.3.0] - 2026-12-XX
 
-Agent framework tools, Table API options and the CI/CD helpers, plus fixes for features that never worked against a real instance.
+Agent framework tools, record history, Table API options and the CI/CD helpers, plus fixes for features that never worked against a real instance.
 
 ### Added
 - `nowaikit-sdk/agents`: `createServiceNowTools` gives a small, typed set of ServiceNow tools (query records, get record, aggregate, search knowledge, and with `write: true` create and update incident). Adapters hand them to the Claude Agent SDK, the Anthropic Messages API, the OpenAI Agents SDK and the Vercel AI SDK. `defineTool` adds your own. The SDK still has no runtime dependencies: you pass in the framework's own helpers.
@@ -11,6 +11,7 @@ Agent framework tools, Table API options and the CI/CD helpers, plus fixes for f
 - Table API: `displayValue` (true, false or 'all'), `view`, `noCount`, `queryNoDomain` and `excludeReferenceLink` on reads, `inputDisplayValue` on writes, and `total` from the `X-Total-Count` header. `fieldValue` and `fieldDisplayValue` read either record shape.
 - Paging for big tables: `queryPage` returns the next offset or cursor, and `iterateRecords` and `getAllRecords` take `{ pageSize, mode: 'keyset', signal }`. Keyset mode pages by sys_id.
 - `NowAssistClient.getSkill` and `NowAssistClient.aiSearch`.
+- `getRecordHistory(table, sysIdOrNumber, opts)` reads the audit trail of one record: who changed which field, when, and the old and new values, newest first, with field, user and date filters and paging. The first page also carries work notes and comments. It's read-only, and every value that goes into the query is checked first.
 
 ### Changed
 - `executeScript` now runs scripts the way the NowAIKit MCP server does: through a Scripted REST API you configure with `scriptExecEndpoint`, or as a one-time scheduled job that reports its result and removes itself. The old version posted to a table that doesn't exist. The result now has `ok`, `result` and `error` (`output` is kept).
