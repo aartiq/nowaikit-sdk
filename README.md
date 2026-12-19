@@ -233,6 +233,28 @@ console.log(reply.state, reply.reply);
 
 Errors carry a `code` you can act on: `AUTH_JWT_REQUIRED` and `AUTH_OAUTH_REQUIRED` for the wrong kind of token, `AUTH_SCOPE_REQUIRED` when `a2aauthscope` is missing, `A2A_ASYNC_MODE` when the instance is set to asynchronous external calls, and `NOT_EXPOSED` when the agent is not open to A2A.
 
+## Errors and retries
+
+Every method throws a `ServiceNowError` with a `code`: `AUTHENTICATION_FAILED`, `INSUFFICIENT_PRIVILEGES`, `NOT_FOUND`, `INVALID_REQUEST`, `RATE_LIMITED`, `API_ERROR`, a network code such as `ECONNRESET` or `NETWORK_ERROR`, or the method's own code (`CREATE_FAILED`, `UPDATE_FAILED`, `DELETE_FAILED`, `QUERY_FAILED`).
+
+Reads are retried up to `maxRetries` times. Writes (POST, PATCH, PUT, DELETE) are sent once: a timeout, a dropped connection or an error response is reported and never replayed, so a slow instance can't leave you with duplicate records. The one exception is a 429 or 503, where ServiceNow did not process the request. Those are sent again for any method, after the `Retry-After` the instance asks for.
+
+A write that times out is a special case, because ServiceNow may still have committed it. The error keeps its usual code and also has `unconfirmed: true`. Check the record before you try again.
+
+```ts
+import { isUnconfirmedWrite } from 'nowaikit-sdk';
+
+try {
+  await sn.createRecord('incident', { short_description: 'VPN down' });
+} catch (err) {
+  if (isUnconfirmedWrite(err)) {
+    // No answer in time. Look the record up before creating it again.
+  } else {
+    throw err;
+  }
+}
+```
+
 ## Catalog forms
 
 `getCatalogForm` loads a catalog item through the Service Catalog API and returns a small form model: fields with kinds (`text`, `select`, `reference`, `checkbox`, `container` and so on), choices, reference tables and usable reference qualifiers, defaults, and the item's UI policies with `IO:<sys_id>` references turned into variable names. It is the same model NowAIKit's interactive catalog form uses inside Claude, ChatGPT and other MCP Apps hosts, so you can build your own form on top of it.
