@@ -74,6 +74,15 @@ function sysIdOf(v: unknown): string | undefined {
   return v ? String(v) : undefined;
 }
 
+/** Retry-After as milliseconds. Accepts delta-seconds or an HTTP date. Undefined when absent or unusable. */
+function retryAfterMs(value: string | null | undefined): number | undefined {
+  if (value === null || value === undefined || String(value).trim() === '') return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return seconds >= 0 ? seconds * 1000 : undefined;
+  const at = Date.parse(String(value));
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
+}
+
 export class ServiceNowClient {
   private baseUrl: string;
   private authMethod: 'oauth' | 'basic';
@@ -254,11 +263,18 @@ export class ServiceNowClient {
   /** Same as request(), but also returns the response headers (X-Total-Count, Link, rate limits). */
   private async requestWithMeta<T>(url: string, options: RequestInit = {}): Promise<{ data: T; headers: ResponseHeaders }> {
     let lastError: Error | undefined;
+    // Only reads are replayed. A write (POST, PATCH, PUT, DELETE) that timed out or lost its
+    // connection may already be committed, so sending it again can create a duplicate record.
+    // Writes are sent again only on 429 and 503, where the server did not process the request.
+    let method = String(options.method || 'GET').toUpperCase();
+    let canReplay = method === 'GET' || method === 'HEAD';
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
       try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+        timeout = setTimeout(() => { timedOut = true; controller.abort(); }, this.requestTimeoutMs);
 
         const extraHeaders: Record<string, string> = {};
         const impersonateHeader = this.getImpersonateHeader();
@@ -281,19 +297,18 @@ export class ServiceNowClient {
           const override = await this.hooks.onRequest({ url, options: fetchOptions });
           if (override) fetchOptions = { ...fetchOptions, ...override };
         }
+        method = String(fetchOptions.method || 'GET').toUpperCase();
+        canReplay = method === 'GET' || method === 'HEAD';
 
         const startedAt = Date.now();
         const response = await fetch(url, fetchOptions);
         clearTimeout(timeout);
 
         if (!response.ok) {
-          // Respect rate limiting before treating as a hard error.
-          if (response.status === 429 && attempt < this.maxRetries) {
-            const retryAfter = Number(response.headers.get('retry-after'));
-            const delay = Number.isFinite(retryAfter) && retryAfter > 0
-              ? retryAfter * 1000
-              : this.retryDelayMs * Math.pow(2, attempt);
-            this.hooks?.onRetry?.({ url, attempt: attempt + 1, delayMs: delay, error: 'HTTP 429' });
+          // 429 and 503 mean the server did not process the request, so any method can be sent again.
+          if ((response.status === 429 || response.status === 503) && attempt < this.maxRetries) {
+            const delay = retryAfterMs(response.headers?.get?.('retry-after')) ?? this.retryDelayMs * Math.pow(2, attempt);
+            this.hooks?.onRetry?.({ url, attempt: attempt + 1, delayMs: delay, error: `HTTP ${response.status}` });
             await new Promise((resolve) => setTimeout(resolve, delay));
             continue;
           }
@@ -321,10 +336,23 @@ export class ServiceNowClient {
         const data = emptyBody ? undefined : await response.json();
         return { data: data as T, headers: response.headers };
       } catch (error) {
+        if (timeout) clearTimeout(timeout);
         lastError = error instanceof Error ? error : new Error('Unknown error');
 
         if (error instanceof ServiceNowError) {
           if (['AUTHENTICATION_FAILED', 'INVALID_REQUEST', 'NOT_FOUND'].includes(error.code)) throw error;
+          // The server answered a write with an error. Report it, never send the write again.
+          if (!canReplay) throw error;
+        } else if (!canReplay) {
+          if (timedOut) {
+            throw new ServiceNowError(
+              `The ${method} request timed out after ${this.requestTimeoutMs}ms with no answer from ServiceNow. ` +
+              'It may still have been committed, so it was not sent again. Check the record before trying again.',
+              'WRITE_UNCONFIRMED'
+            );
+          }
+          // Network error on a write: the request may have reached the instance. Fail without a replay.
+          break;
         }
 
         if (attempt < this.maxRetries) {
