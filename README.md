@@ -77,6 +77,16 @@ while (page.hasMore) page = await sn.queryPage({ table: 'incident', limit: 500, 
 
 `iterateRecords` also takes an `AbortSignal` (`{ signal }`). The second argument can still be a plain page size, as in 2.2.
 
+### Record history
+
+`getRecordHistory(table, sysIdOrNumber, opts)` reads the audit log (`sys_audit`) for one record: who changed which field, when, and the old and new values, newest first. The first page also carries work notes and comments. It's read-only and needs read access to `sys_audit` (admin and auditor roles usually have it).
+
+```ts
+const h = await sn.getRecordHistory('incident', 'INC0010062', { field: 'priority', since: '2026-12-01', limit: 50 });
+for (const c of h.changes) console.log(c.when, c.user, c.field, c.oldValue, '->', c.newValue);
+if (h.nextOffset !== undefined) { /* call again with { offset: h.nextOffset } */ }
+```
+
 ## Batch API
 
 `batch()` sends up to 50 calls in one request and splits larger sets for you. Pass bodies as objects; the SDK sets `batch_request_id`, sends headers as a name/value array and Base64-encodes bodies, which ServiceNow requires. Response bodies come back decoded and parsed, in the order you sent them.

@@ -91,6 +91,10 @@ export type {
   AttachmentMeta,
   ImportSetResult,
   InstanceStats,
+  RecordHistory,
+  RecordHistoryChange,
+  RecordHistoryOptions,
+  RecordJournalEntry,
   // Batch
   BatchRequestItem,
   BatchResponseItem,

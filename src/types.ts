@@ -124,6 +124,63 @@ export interface ImportSetResult {
   result: Array<{ transform_map?: string; table?: string; display_name?: string; display_value?: string; record_link?: string; status?: string; sys_id?: string; error_message?: string }>;
 }
 
+// ─── Record history ────────────────────────────────────────────────────────────
+
+/** Options for getRecordHistory. All filters are optional. */
+export interface RecordHistoryOptions {
+  /** Only changes to this field, e.g. 'priority'. */
+  field?: string;
+  /** Only changes made by this user name (sys_created_by). */
+  user?: string;
+  /** Only changes on or after this date: YYYY-MM-DD or YYYY-MM-DD HH:MM:SS (UTC). */
+  since?: string;
+  /** Changes per page. Default 50, max 200. */
+  limit?: number;
+  /** Changes to skip, for the next page. Default 0. */
+  offset?: number;
+  /** Also read work notes and comments (sys_journal_field) on the first page. Default true. */
+  includeJournal?: boolean;
+}
+
+/** One changed field from sys_audit. */
+export interface RecordHistoryChange {
+  /** sys_created_on of the audit row, UTC. */
+  when: string;
+  user: string;
+  field: string;
+  oldValue: string;
+  newValue: string;
+  reason?: string;
+  /** Update count of the record when the change was made (record_checkpoint). */
+  update?: number;
+}
+
+/** One work note or comment from sys_journal_field. */
+export interface RecordJournalEntry {
+  when: string;
+  user: string;
+  field: string;
+  text: string;
+}
+
+/** Change history of one record, newest first. Same data as the MCP get_record_history tool, without label lookups. */
+export interface RecordHistory {
+  table: string;
+  sysId: string;
+  /** Set when the record was found by number. */
+  number?: string;
+  count: number;
+  /** Total audit rows matching the filters, when ServiceNow reports it. */
+  total?: number;
+  offset: number;
+  limit: number;
+  changes: RecordHistoryChange[];
+  /** Work notes and comments (first page only, when includeJournal is not false and readable). */
+  journal?: RecordJournalEntry[];
+  /** Offset of the next page, when there is one. */
+  nextOffset?: number;
+}
+
 export interface InstanceStats {
   instanceUrl: string;
   version: string | null;

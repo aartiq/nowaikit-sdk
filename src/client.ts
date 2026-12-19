@@ -22,6 +22,10 @@ import type {
   QueryPageParams,
   RecordPage,
   IterateRecordsOptions,
+  RecordHistory,
+  RecordHistoryChange,
+  RecordHistoryOptions,
+  RecordJournalEntry,
 } from './types.js';
 import { ServiceNowError, UnconfirmedWriteError } from './errors.js';
 import { validateTableName, validateSysId, validateQuery } from './helpers.js';
@@ -654,6 +658,97 @@ export class ServiceNowClient {
       if (error instanceof ServiceNowError) throw error;
       throw failure(error, `Failed to get group: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
+  }
+
+  // ─── Record history ────────────────────────────────────────────────────────
+
+  /**
+   * Who changed which field on one record, when, and from what to what (sys_audit), newest
+   * first, plus work notes and comments (sys_journal_field) on the first page. Read-only.
+   * The second argument is a sys_id or a record number such as INC0010062.
+   *
+   * @example
+   * const h = await sn.getRecordHistory('incident', 'INC0010062', { field: 'priority' });
+   * for (const c of h.changes) console.log(c.when, c.user, c.oldValue, '->', c.newValue);
+   */
+  async getRecordHistory(table: string, sysIdOrNumber: string, opts: RecordHistoryOptions = {}): Promise<RecordHistory> {
+    validateTableName(table);
+    const key = String(sysIdOrNumber ?? '').trim();
+    if (!key) throw new ServiceNowError('A sys_id or record number is required', 'VALIDATION_ERROR');
+    const plain = (v: string, label: string, re: RegExp): string => {
+      if (!re.test(v)) throw new ServiceNowError(`Invalid ${label}: "${v.slice(0, 60)}"`, 'VALIDATION_ERROR');
+      return v;
+    };
+    const field = opts.field ? plain(opts.field, 'field', /^[a-zA-Z_][a-zA-Z0-9_]*$/) : undefined;
+    const user = opts.user ? plain(opts.user, 'user', /^[^^=\s][^^]{0,99}$/) : undefined;
+    const since = opts.since ? plain(opts.since, 'since (use YYYY-MM-DD or YYYY-MM-DD HH:MM:SS)', /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/) : undefined;
+    const int = (v: number | undefined, def: number, min: number, max: number): number =>
+      v === undefined || !Number.isFinite(Number(v)) ? def : Math.min(Math.max(Math.floor(Number(v)), min), max);
+    const limit = int(opts.limit, 50, 1, 200);
+    const offset = int(opts.offset, 0, 0, 1_000_000);
+
+    let sysId: string;
+    let number: string | undefined;
+    if (/^[0-9a-f]{32}$/i.test(key)) {
+      sysId = key.toLowerCase();
+    } else {
+      plain(key, 'record number', /^[A-Za-z0-9_.-]{1,40}$/);
+      const found = await this.queryRecords({ table, query: `number=${key}`, fields: 'sys_id,number', limit: 1, noCount: true });
+      const rec = found.records[0];
+      if (!rec) throw new ServiceNowError(`No ${table} record with number ${key}`, 'NOT_FOUND');
+      sysId = String((rec as any).sys_id?.value ?? (rec as any).sys_id);
+      number = String((rec as any).number?.value ?? (rec as any).number ?? key);
+    }
+
+    const filters = [`documentkey=${sysId}`, `tablename=${table}`];
+    if (field) filters.push(`fieldname=${field}`);
+    if (user) filters.push(`sys_created_by=${user}`);
+    if (since) filters.push(`sys_created_on>=${since}`);
+    const audit = await this.queryRecords({
+      table: 'sys_audit',
+      query: `${filters.join('^')}^ORDERBYDESCsys_created_on^ORDERBYDESCrecord_checkpoint`,
+      fields: 'fieldname,oldvalue,newvalue,user,sys_created_by,sys_created_on,reason,record_checkpoint',
+      limit,
+      offset,
+    });
+    const s = (v: unknown): string => String(v && typeof v === 'object' && 'value' in (v as object) ? (v as { value: unknown }).value ?? '' : v ?? '');
+    const changes: RecordHistoryChange[] = audit.records.map((r) => {
+      const change: RecordHistoryChange = {
+        when: s(r.sys_created_on),
+        user: s(r.user) || s(r.sys_created_by),
+        field: s(r.fieldname),
+        oldValue: s(r.oldvalue),
+        newValue: s(r.newvalue),
+      };
+      if (s(r.reason)) change.reason = s(r.reason);
+      const update = Number(s(r.record_checkpoint));
+      if (s(r.record_checkpoint) && Number.isFinite(update)) change.update = update;
+      return change;
+    });
+
+    const out: RecordHistory = { table, sysId, ...(number ? { number } : {}), count: changes.length, ...(audit.total !== undefined ? { total: audit.total } : {}), offset, limit, changes };
+    const more = audit.total !== undefined ? offset + changes.length < audit.total : changes.length === limit;
+    if (more) out.nextOffset = offset + changes.length;
+
+    const journalFields = ['work_notes', 'comments', 'comments_and_work_notes'];
+    if (opts.includeJournal !== false && offset === 0 && (!field || journalFields.includes(field))) {
+      const jFilters = [`element_id=${sysId}`, field && field !== 'comments_and_work_notes' ? `element=${field}` : 'elementINwork_notes,comments'];
+      if (user) jFilters.push(`sys_created_by=${user}`);
+      if (since) jFilters.push(`sys_created_on>=${since}`);
+      try {
+        const j = await this.queryRecords({
+          table: 'sys_journal_field',
+          query: `${jFilters.join('^')}^ORDERBYDESCsys_created_on`,
+          fields: 'element,value,sys_created_by,sys_created_on',
+          limit: 50,
+          noCount: true,
+        });
+        out.journal = j.records.map((e): RecordJournalEntry => ({ when: s(e.sys_created_on), user: s(e.sys_created_by), field: s(e.element), text: s(e.value) }));
+      } catch {
+        // Journal entries are extra. An account that cannot read sys_journal_field still gets the audit rows.
+      }
+    }
+    return out;
   }
 
   // ─── CMDB ──────────────────────────────────────────────────────────────────
