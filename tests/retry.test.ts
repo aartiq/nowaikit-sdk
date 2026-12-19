@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { client, ok, mockFetch } from './fixtures.js';
+import { isUnconfirmedWrite } from '../src/index.js';
 
 const SYS = 'a'.repeat(32);
 
@@ -26,10 +27,10 @@ function status(code: number, headers: Record<string, string> = {}) {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('writes are never replayed', () => {
-  it('a timed-out create sends exactly one POST and reports WRITE_UNCONFIRMED', async () => {
+  it('a timed-out create sends exactly one POST and keeps CREATE_FAILED with unconfirmed set', async () => {
     const { calls } = hangingFetch();
     const sn = client({ maxRetries: 3, retryDelayMs: 1, requestTimeoutMs: 20 });
-    await expect(sn.createRecord('incident', { short_description: 'x' })).rejects.toMatchObject({ code: 'WRITE_UNCONFIRMED' });
+    await expect(sn.createRecord('incident', { short_description: 'x' })).rejects.toMatchObject({ code: 'CREATE_FAILED', unconfirmed: true });
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
     expect(calls).toHaveLength(1);
   });
@@ -37,17 +38,30 @@ describe('writes are never replayed', () => {
   it('a timed-out update and delete are sent once each', async () => {
     let h = hangingFetch();
     const sn = client({ maxRetries: 3, retryDelayMs: 1, requestTimeoutMs: 20 });
-    await expect(sn.updateRecord('incident', SYS, { state: '2' })).rejects.toMatchObject({ code: 'WRITE_UNCONFIRMED' });
+    await expect(sn.updateRecord('incident', SYS, { state: '2' })).rejects.toMatchObject({ code: 'UPDATE_FAILED', unconfirmed: true });
     expect(h.calls).toHaveLength(1);
     h = hangingFetch();
-    await expect(sn.deleteRecord('incident', SYS)).rejects.toMatchObject({ code: 'WRITE_UNCONFIRMED' });
+    await expect(sn.deleteRecord('incident', SYS)).rejects.toMatchObject({ code: 'DELETE_FAILED', unconfirmed: true });
     expect(h.calls).toHaveLength(1);
   });
 
-  it('a network error on a create sends one POST', async () => {
+  it('isUnconfirmedWrite is true for a timed-out write and false for other failures', async () => {
+    hangingFetch();
+    const sn = client({ maxRetries: 1, retryDelayMs: 1, requestTimeoutMs: 20 });
+    const timedOut = await sn.createRecord('incident', {}).catch((e) => e);
+    expect(isUnconfirmedWrite(timedOut)).toBe(true);
+    expect(timedOut.message).toMatch(/may still have been committed/);
+    const read = await sn.getRecord('incident', SYS).catch((e) => e);
+    expect(isUnconfirmedWrite(read)).toBe(false);
+    mockFetch(() => status(500));
+    const refused = await sn.createRecord('incident', {}).catch((e) => e);
+    expect(isUnconfirmedWrite(refused)).toBe(false);
+  });
+
+  it('a network error on a create sends one POST and keeps its network code', async () => {
     let n = 0;
-    globalThis.fetch = vi.fn().mockImplementation(() => { n++; return Promise.reject(new TypeError('fetch failed')); }) as unknown as typeof fetch;
-    await expect(client({ maxRetries: 3, retryDelayMs: 1 }).createRecord('incident', {})).rejects.toThrow();
+    globalThis.fetch = vi.fn().mockImplementation(() => { n++; return Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) })); }) as unknown as typeof fetch;
+    await expect(client({ maxRetries: 3, retryDelayMs: 1 }).createRecord('incident', {})).rejects.toMatchObject({ code: 'ECONNRESET' });
     expect(n).toBe(1);
   });
 

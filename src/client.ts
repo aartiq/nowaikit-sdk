@@ -23,7 +23,7 @@ import type {
   RecordPage,
   IterateRecordsOptions,
 } from './types.js';
-import { ServiceNowError } from './errors.js';
+import { ServiceNowError, UnconfirmedWriteError } from './errors.js';
 import { validateTableName, validateSysId, validateQuery } from './helpers.js';
 import { buildBatchPayload, parseBatchResponse, BATCH_MAX_REQUESTS } from './batch.js';
 import { base64Encode, base64FromBytes, bytesFromBase64 } from './encoding.js';
@@ -72,6 +72,13 @@ function writeQuery(opts?: TableWriteOptions): string {
 function sysIdOf(v: unknown): string | undefined {
   if (v && typeof v === 'object' && 'value' in v) return String((v as { value: unknown }).value);
   return v ? String(v) : undefined;
+}
+
+/** Wrap a low-level failure in a ServiceNowError with the method's own code, keeping the unconfirmed flag. */
+function failure(error: unknown, message: string, code: string): ServiceNowError {
+  const wrapped = new ServiceNowError(message, code);
+  if ((error as { unconfirmed?: boolean } | null)?.unconfirmed === true) wrapped.unconfirmed = true;
+  return wrapped;
 }
 
 /** Retry-After as milliseconds. Accepts delta-seconds or an HTTP date. Undefined when absent or unusable. */
@@ -345,10 +352,10 @@ export class ServiceNowClient {
           if (!canReplay) throw error;
         } else if (!canReplay) {
           if (timedOut) {
-            throw new ServiceNowError(
-              `The ${method} request timed out after ${this.requestTimeoutMs}ms with no answer from ServiceNow. ` +
-              'It may still have been committed, so it was not sent again. Check the record before trying again.',
-              'WRITE_UNCONFIRMED'
+            // Thrown as a plain AbortError so each method keeps its own code (CREATE_FAILED and so on).
+            throw new UnconfirmedWriteError(
+              `the ${method} request timed out after ${this.requestTimeoutMs}ms with no answer from ServiceNow. ` +
+              'It may still have been committed, so it was not sent again. Check the record before trying again.'
             );
           }
           // Network error on a write: the request may have reached the instance. Fail without a replay.
@@ -479,7 +486,7 @@ export class ServiceNowClient {
       }
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to get table schema: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to get table schema: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -542,7 +549,7 @@ export class ServiceNowClient {
       return { table: tableName, columns: Array.from(byElement.values()) };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to get dictionary: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to get dictionary: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -615,7 +622,7 @@ export class ServiceNowClient {
       return response.result;
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to get record: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to get record: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -630,7 +637,7 @@ export class ServiceNowClient {
       return response.result[0];
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to get user: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to get user: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -645,7 +652,7 @@ export class ServiceNowClient {
       return response.result[0];
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to get group: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to get group: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -663,7 +670,7 @@ export class ServiceNowClient {
       return { count: response.result.length, records: response.result };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to search CMDB CIs: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to search CMDB CIs: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -680,7 +687,7 @@ export class ServiceNowClient {
       return { count: response.result.length, relationships: response.result };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to list relationships: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to list relationships: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -714,7 +721,7 @@ export class ServiceNowClient {
       };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to get CMDB health: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to get CMDB health: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -728,7 +735,7 @@ export class ServiceNowClient {
       return { service: serviceResponse.result, related_cis_count: relatedResponse.result.length, related_cis: relatedResponse.result };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to get service mapping: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to get service mapping: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -743,7 +750,7 @@ export class ServiceNowClient {
       return { count: response.result.length, schedules: response.result };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to list discovery schedules: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to list discovery schedules: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -756,7 +763,7 @@ export class ServiceNowClient {
       return { count: response.result.length, mid_servers: response.result };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to list MID servers: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to list MID servers: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -772,7 +779,7 @@ export class ServiceNowClient {
       return { count: response.result.length, records: response.result };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to list events: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to list events: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -787,7 +794,7 @@ export class ServiceNowClient {
       return response.result;
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to create record in ${table}: ${error instanceof Error ? error.message : 'Unknown error'}`, 'CREATE_FAILED');
+      throw failure(error, `Failed to create record in ${table}: ${error instanceof Error ? error.message : 'Unknown error'}`, 'CREATE_FAILED');
     }
   }
 
@@ -801,7 +808,7 @@ export class ServiceNowClient {
       return response.result;
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to update record ${sysId} in ${table}: ${error instanceof Error ? error.message : 'Unknown error'}`, 'UPDATE_FAILED');
+      throw failure(error, `Failed to update record ${sysId} in ${table}: ${error instanceof Error ? error.message : 'Unknown error'}`, 'UPDATE_FAILED');
     }
   }
 
@@ -814,7 +821,7 @@ export class ServiceNowClient {
       await this.request<void>(url, { method: 'DELETE' });
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to delete record ${sysId} from ${table}: ${error instanceof Error ? error.message : 'Unknown error'}`, 'DELETE_FAILED');
+      throw failure(error, `Failed to delete record ${sysId} from ${table}: ${error instanceof Error ? error.message : 'Unknown error'}`, 'DELETE_FAILED');
     }
   }
 
@@ -826,7 +833,7 @@ export class ServiceNowClient {
       return response.result;
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to create change request: ${error instanceof Error ? error.message : 'Unknown error'}`, 'CREATE_FAILED');
+      throw failure(error, `Failed to create change request: ${error instanceof Error ? error.message : 'Unknown error'}`, 'CREATE_FAILED');
     }
   }
 
@@ -839,7 +846,7 @@ export class ServiceNowClient {
       return await this.request<any>(url, { method: 'POST', body: JSON.stringify(payload) });
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Now Assist call failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'NOW_ASSIST_ERROR');
+      throw failure(error, `Now Assist call failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'NOW_ASSIST_ERROR');
     }
   }
 
@@ -888,7 +895,7 @@ export class ServiceNowClient {
       return response.result;
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Aggregate query failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Aggregate query failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -906,7 +913,7 @@ export class ServiceNowClient {
       return Number.isFinite(count) ? count : 0;
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Count query failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Count query failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 
@@ -937,7 +944,7 @@ export class ServiceNowClient {
       return data.result ?? data;
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to upload attachment: ${error instanceof Error ? error.message : 'Unknown error'}`, 'ATTACHMENT_UPLOAD_FAILED');
+      throw failure(error, `Failed to upload attachment: ${error instanceof Error ? error.message : 'Unknown error'}`, 'ATTACHMENT_UPLOAD_FAILED');
     }
   }
 
@@ -953,7 +960,7 @@ export class ServiceNowClient {
       return response.result || [];
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to list attachments: ${error instanceof Error ? error.message : 'Unknown error'}`, 'ATTACHMENT_LIST_FAILED');
+      throw failure(error, `Failed to list attachments: ${error instanceof Error ? error.message : 'Unknown error'}`, 'ATTACHMENT_LIST_FAILED');
     }
   }
 
@@ -973,7 +980,7 @@ export class ServiceNowClient {
       return { meta: metaResp.result, contentBase64: base64FromBytes(bytes) };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to download attachment: ${error instanceof Error ? error.message : 'Unknown error'}`, 'ATTACHMENT_DOWNLOAD_FAILED');
+      throw failure(error, `Failed to download attachment: ${error instanceof Error ? error.message : 'Unknown error'}`, 'ATTACHMENT_DOWNLOAD_FAILED');
     }
   }
 
@@ -986,7 +993,7 @@ export class ServiceNowClient {
       await this.request<void>(url, { method: 'DELETE' });
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to delete attachment: ${error instanceof Error ? error.message : 'Unknown error'}`, 'ATTACHMENT_DELETE_FAILED');
+      throw failure(error, `Failed to delete attachment: ${error instanceof Error ? error.message : 'Unknown error'}`, 'ATTACHMENT_DELETE_FAILED');
     }
   }
 
@@ -1005,7 +1012,7 @@ export class ServiceNowClient {
       return response;
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to insert import set row: ${error instanceof Error ? error.message : 'Unknown error'}`, 'IMPORT_FAILED');
+      throw failure(error, `Failed to insert import set row: ${error instanceof Error ? error.message : 'Unknown error'}`, 'IMPORT_FAILED');
     }
   }
 
@@ -1019,7 +1026,7 @@ export class ServiceNowClient {
       return await this.request<ImportSetResult>(url);
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to get import set status: ${error instanceof Error ? error.message : 'Unknown error'}`, 'IMPORT_FAILED');
+      throw failure(error, `Failed to get import set status: ${error instanceof Error ? error.message : 'Unknown error'}`, 'IMPORT_FAILED');
     }
   }
 
@@ -1045,7 +1052,7 @@ export class ServiceNowClient {
       };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
-      throw new ServiceNowError(`Failed to get instance stats: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
+      throw failure(error, `Failed to get instance stats: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');
     }
   }
 

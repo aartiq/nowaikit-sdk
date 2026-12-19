@@ -4,7 +4,7 @@
 export { ServiceNowClient } from './client.js';
 export { InstanceManager } from './instances.js';
 export type { InstanceEntry } from './instances.js';
-export { ServiceNowError } from './errors.js';
+export { ServiceNowError, UnconfirmedWriteError, isUnconfirmedWrite } from './errors.js';
 export { validateTableName, validateSysId, validateQuery, sanitizeUrlParam, fieldValue, fieldDisplayValue } from './helpers.js';
 export { buildBatchPayload, parseBatchResponse, BATCH_MAX_REQUESTS } from './batch.js';
 
