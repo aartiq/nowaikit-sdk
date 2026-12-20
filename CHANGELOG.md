@@ -1,6 +1,6 @@
 # Changelog
 
-## [2.3.0] - 2026-12-XX
+## [2.3.0] - 2026-12-20
 
 Agent framework tools, record history, Table API options and the CI/CD helpers, plus fixes for features that never worked against a real instance.
 
