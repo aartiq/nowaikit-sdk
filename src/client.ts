@@ -94,6 +94,26 @@ function retryAfterMs(value: string | null | undefined): number | undefined {
   return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
 }
 
+/**
+ * ServiceNow's Stats API takes `having` as aggregate^field^operator^value, for example
+ * `count^sys_id^>^5`, and refuses anything else. Accept the readable form as well: `COUNT>5`,
+ * `AVG:reassignment_count>=2`. A clause that already uses ^ is sent as it is.
+ */
+export function havingClause(having: string): string {
+  const text = having.trim();
+  if (text.includes('^')) return text;
+  const m = /^(count|avg|sum|min|max)(?:\s*:\s*([a-z][a-z0-9_.]*))?\s*(>=|<=|!=|=|>|<)\s*(-?\d+(?:\.\d+)?)$/i.exec(text);
+  const fn = m?.[1].toLowerCase();
+  const field = m?.[2] ?? (fn === 'count' ? 'sys_id' : undefined);
+  if (!m || !field) {
+    throw new ServiceNowError(
+      `Invalid having clause "${having}". Use COUNT>5, AVG:field>10 (also SUM, MIN, MAX), or aggregate^field^operator^value, for example count^sys_id^>^5.`,
+      'VALIDATION_ERROR',
+    );
+  }
+  return `${fn}^${field}^${m[3]}^${m[4]}`;
+}
+
 export class ServiceNowClient {
   private baseUrl: string;
   private authMethod: 'oauth' | 'basic';
@@ -950,7 +970,8 @@ export class ServiceNowClient {
    * @param aggregate One of `COUNT`, or `AVG:field` / `SUM:field` / `MIN:field` / `MAX:field`.
    *                  COUNT and a metric can be combined by passing e.g. `COUNT,AVG:duration`.
    * @param groupBy   Field(s) to group by — comma-separated for multiple groupings. Pass '' for no grouping.
-   * @param opts      Optional `having` clause (e.g. `COUNT>5`).
+   * @param opts      Optional `having` clause: `COUNT>5` or `AVG:duration>=100`, or ServiceNow's own
+   *                  `aggregate^field^operator^value` form.
    */
   async runAggregateQuery(
     table: string,
@@ -963,7 +984,7 @@ export class ServiceNowClient {
     const params = new URLSearchParams();
     if (groupBy) params.set('sysparm_group_by', groupBy);
     if (query) params.set('sysparm_query', query);
-    if (opts?.having) params.set('sysparm_having', opts.having);
+    if (opts?.having) params.set('sysparm_having', havingClause(opts.having));
 
     // Parse the requested aggregate(s) into the matching stats params.
     const fieldBuckets: Record<string, string[]> = { avg: [], sum: [], min: [], max: [] };

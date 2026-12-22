@@ -1,7 +1,7 @@
 // @nowaikit/sdk — Lightweight ServiceNow REST API client
 // Zero MCP dependency. TypeScript-first. Native fetch.
 
-export { ServiceNowClient } from './client.js';
+export { ServiceNowClient, havingClause } from './client.js';
 export { InstanceManager } from './instances.js';
 export type { InstanceEntry } from './instances.js';
 export { ServiceNowError, UnconfirmedWriteError, isUnconfirmedWrite } from './errors.js';

@@ -29,7 +29,7 @@ OAuth (password, client credentials, refresh token, JWT bearer), per-user bearer
 | Import | What it gives you |
 | --- | --- |
 | `nowaikit-sdk` | `ServiceNowClient`, `InstanceManager`, errors, validation helpers, batch helpers, and everything below |
-| `nowaikit-sdk/agents` | ServiceNow tools for the Claude Agent SDK, Anthropic API, OpenAI Agents SDK and Vercel AI SDK, plus the hosted gateway as a remote MCP server (new in 2.3.0) |
+| `nowaikit-sdk/agents` | ServiceNow tools for the Claude Agent SDK, Anthropic API, OpenAI Agents SDK and Vercel AI SDK, plus the hosted NowAIKit connector as a remote MCP server (new in 2.3.0) |
 | `nowaikit-sdk/platform` | ATF suite runs and Instance Scan through the CI/CD API (new in 2.3.0) |
 | `nowaikit-sdk/action-fabric` | ServiceNow MCP servers and AI agents over A2A (new in 2.2.0) |
 | `nowaikit-sdk/catalog-form` | Catalog item form model and ordering (new in 2.2.0) |
@@ -87,6 +87,13 @@ for (const c of h.changes) console.log(c.when, c.user, c.field, c.oldValue, '->'
 if (h.nextOffset !== undefined) { /* call again with { offset: h.nextOffset } */ }
 ```
 
+### Counts and averages
+
+```ts
+// Groups with more than 5 active incidents. AVG:field, SUM:field, MIN:field and MAX:field work too.
+await sn.runAggregateQuery('incident', 'assignment_group', 'COUNT', 'active=true', { having: 'COUNT>5' });
+```
+
 ## Batch API
 
 `batch()` sends up to 50 calls in one request and splits larger sets for you. Pass bodies as objects; the SDK sets `batch_request_id`, sends headers as a name/value array and Base64-encodes bodies, which ServiceNow requires. Response bodies come back decoded and parsed, in the order you sent them.
@@ -123,7 +130,7 @@ console.log(run.status, run.error ?? run.result);
 const hits = await na.aiSearch('reset my password', { limit: 5 });
 ```
 
-`createConversation` and `sendMessage` called endpoints that don't exist and now throw `NOT_SUPPORTED`. To talk to a ServiceNow AI agent, use `sendAgentMessage` from `nowaikit-sdk/action-fabric`.
+To talk to a ServiceNow AI agent, use `sendAgentMessage` from `nowaikit-sdk/action-fabric`.
 
 ## Agent frameworks
 
@@ -168,22 +175,22 @@ const { text } = await generateText({ model, prompt: 'Find knowledge on VPN erro
 Anthropic Messages API, if you run the loop yourself:
 
 ```ts
-const msg = await anthropic.messages.create({ model: 'claude-opus-5-5', max_tokens: 16000, tools: toAnthropicTools(tools, { strict: true }), messages });
+const msg = await anthropic.messages.create({ model: 'claude-opus-5-6', max_tokens: 16000, tools: toAnthropicTools(tools, { strict: true }), messages });
 const results = await runAnthropicToolUses(tools, msg.content); // send back as one user message
 ```
 
 Add your own tools with `defineTool({ name, description, properties, required, readOnly, execute })` and pass them as `extraTools`.
 
-### The hosted gateway as a remote MCP server
+### The hosted connector as a remote MCP server
 
-For the full NowAIKit tool catalog without running anything locally, point the framework at the hosted NowAIKit gateway. `gatewayMcpConfig` returns the config in each framework's shape:
+For the full NowAIKit tool catalog without running anything locally, point the framework at the hosted NowAIKit connector. `gatewayMcpConfig` returns the config in each framework's shape:
 
 ```ts
 import { gatewayMcpConfig } from 'nowaikit-sdk/agents';
 
-const gw = gatewayMcpConfig({ url: process.env.NOWAIKIT_GATEWAY_URL!, token: userAccessToken });
+const gw = gatewayMcpConfig({ url: 'https://mcp.nowaikit.com/mcp', token: userAccessToken });
 
-await anthropic.beta.messages.create({ ...gw.anthropic, model: 'claude-opus-5-5', max_tokens: 16000, messages });
+await anthropic.beta.messages.create({ ...gw.anthropic, model: 'claude-opus-5-6', max_tokens: 16000, messages });
 query({ prompt, options: { ...gw.claudeAgentSdk } });                 // Claude Agent SDK
 await openai.responses.create({ model, input, tools: [gw.openaiResponses] });
 new Agent({ name: 'sn', tools: [hostedMcpTool(gw.openaiAgents.hosted)] }); // OpenAI Agents SDK

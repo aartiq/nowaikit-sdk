@@ -218,7 +218,7 @@ export function createServiceNowTools(client: ServiceNowClient, options: Service
           aggregate: str('COUNT (default), or AVG:field, SUM:field, MIN:field, MAX:field. Combine with commas.'),
           group_by: str('Field(s) to group by, comma-separated'),
           query: str('Encoded query to filter the records first'),
-          having: str('Having clause, for example COUNT>5'),
+          having: str('Keep only groups that match, for example COUNT>5 or AVG:reassignment_count>=2'),
         },
         required: ['table'],
         additionalProperties: false,

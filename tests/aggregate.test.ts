@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ServiceNowClient } from '../src/client.js';
+import { ServiceNowClient, havingClause } from '../src/client.js';
 
 function client() {
   return new ServiceNowClient({
@@ -46,8 +46,25 @@ describe('runAggregateQuery', () => {
   it('passes a having clause', async () => {
     globalThis.fetch = mockFetch({ result: [] }) as unknown as typeof fetch;
     await client().runAggregateQuery('incident', 'priority', 'COUNT', 'active=true', { having: 'COUNT>5' });
-    expect(lastUrl).toContain('sysparm_having=COUNT%3E5');
+    // The four-part form ServiceNow accepts, URL-encoded.
+    expect(lastUrl).toContain('sysparm_having=count%5Esys_id%5E%3E%5E5');
     expect(lastUrl).toContain('sysparm_query=active%3Dtrue');
+  });
+
+  it.each([
+    ['COUNT>5', 'count^sys_id^>^5'],
+    ['count >= 10', 'count^sys_id^>=^10'],
+    ['AVG:reassignment_count>2.5', 'avg^reassignment_count^>^2.5'],
+    ['SUM: business_duration != 0', 'sum^business_duration^!=^0'],
+    ['count^priority^>^3', 'count^priority^>^3'],
+  ])('writes having %j as %j', (given, sent) => {
+    expect(havingClause(given)).toBe(sent);
+  });
+
+  it.each(['COUNT', 'AVG>5', 'more than 5', 'COUNT>5&sysparm_limit=1'])('refuses having %j before calling ServiceNow', async (bad) => {
+    const fetchSpy = mockFetch({ result: [] });
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+    await expect(client().runAggregateQuery('incident', 'priority', 'COUNT', undefined, { having: bad })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
   });
 });
 

@@ -72,7 +72,7 @@ export function createSdkTools(client: ServiceNowClient): SdkToolDescriptor[] {
         groupBy: str('Group-by field(s), comma-separated'),
         aggregate: str('COUNT or AVG:field / SUM:field / MIN:field / MAX:field'),
         query: str('Encoded query'),
-        having: str('Having clause, e.g. COUNT>5'),
+        having: str('Keep only groups that match, e.g. COUNT>5 or AVG:reassignment_count>=2'),
       }, ['table']),
       handler: (a) => client.runAggregateQuery(a.table, a.groupBy || '', a.aggregate || 'COUNT', a.query, a.having ? { having: a.having } : undefined),
     },
