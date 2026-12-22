@@ -28,7 +28,7 @@ import type {
   RecordJournalEntry,
 } from './types.js';
 import { ServiceNowError, UnconfirmedWriteError } from './errors.js';
-import { validateTableName, validateSysId, validateQuery } from './helpers.js';
+import { validateTableName, validateSysId, validateQuery, validateQueryValue } from './helpers.js';
 import { buildBatchPayload, parseBatchResponse, BATCH_MAX_REQUESTS } from './batch.js';
 import { base64Encode, base64FromBytes, bytesFromBase64 } from './encoding.js';
 
@@ -491,6 +491,7 @@ export class ServiceNowClient {
   }
 
   async getTableSchema(tableName: string): Promise<{ table: string; columns: Array<{ element: string; value_sample: unknown }> }> {
+    validateTableName(tableName);
     await this.authenticate();
     const url = `${this.baseUrl}/api/now/table/${tableName}?sysparm_exclude_reference_link=true&sysparm_limit=1`;
     logger.info(`Getting schema for table: ${tableName}`);
@@ -653,7 +654,8 @@ export class ServiceNowClient {
   async getUser(userIdentifier: string): Promise<ServiceNowRecord> {
     await this.authenticate();
     if (/^[0-9a-f]{32}$/i.test(userIdentifier)) return this.getRecord('sys_user', userIdentifier);
-    const query = `user_name=${userIdentifier}^ORemail=${userIdentifier}`;
+    const id = validateQueryValue(userIdentifier, 'user');
+    const query = encodeURIComponent(`user_name=${id}^ORemail=${id}`);
     const url = `${this.baseUrl}/api/now/table/sys_user?sysparm_query=${query}&sysparm_limit=1&sysparm_exclude_reference_link=true`;
     try {
       const response = await this.request<ServiceNowApiResponse<ServiceNowRecord[]>>(url);
@@ -668,7 +670,7 @@ export class ServiceNowClient {
   async getGroup(groupIdentifier: string): Promise<ServiceNowRecord> {
     await this.authenticate();
     const isSysId = /^[0-9a-f]{32}$/i.test(groupIdentifier);
-    const query = isSysId ? `sys_id=${groupIdentifier}` : `name=${groupIdentifier}`;
+    const query = encodeURIComponent(isSysId ? `sys_id=${groupIdentifier}` : `name=${validateQueryValue(groupIdentifier, 'group')}`);
     const url = `${this.baseUrl}/api/now/table/sys_user_group?sysparm_query=${query}&sysparm_limit=1&sysparm_exclude_reference_link=true`;
     try {
       const response = await this.request<ServiceNowApiResponse<ServiceNowRecord[]>>(url);
@@ -794,8 +796,9 @@ export class ServiceNowClient {
   }
 
   async listRelationships(ciSysId: string): Promise<{ count: number; relationships: ServiceNowRecord[] }> {
+    validateSysId(ciSysId);
     await this.authenticate();
-    const query = `parent=${ciSysId}^ORchild=${ciSysId}`;
+    const query = encodeURIComponent(`parent=${ciSysId}^ORchild=${ciSysId}`);
     const url = `${this.baseUrl}/api/now/table/cmdb_rel_ci?sysparm_query=${query}&sysparm_exclude_reference_link=true`;
     try {
       const response = await this.request<ServiceNowApiResponse<ServiceNowRecord[]>>(url);
@@ -841,11 +844,12 @@ export class ServiceNowClient {
   }
 
   async serviceMappingSummary(serviceSysId: string): Promise<any> {
+    validateSysId(serviceSysId);
     await this.authenticate();
     try {
       const serviceUrl = `${this.baseUrl}/api/now/table/cmdb_ci_service/${serviceSysId}?sysparm_exclude_reference_link=true`;
       const serviceResponse = await this.request<ServiceNowApiResponse<ServiceNowRecord>>(serviceUrl);
-      const relatedUrl = `${this.baseUrl}/api/now/table/cmdb_rel_ci?sysparm_query=parent=${serviceSysId}^ORchild=${serviceSysId}&sysparm_exclude_reference_link=true`;
+      const relatedUrl = `${this.baseUrl}/api/now/table/cmdb_rel_ci?sysparm_query=${encodeURIComponent(`parent=${serviceSysId}^ORchild=${serviceSysId}`)}&sysparm_exclude_reference_link=true`;
       const relatedResponse = await this.request<ServiceNowApiResponse<ServiceNowRecord[]>>(relatedUrl);
       return { service: serviceResponse.result, related_cis_count: relatedResponse.result.length, related_cis: relatedResponse.result };
     } catch (error) {
@@ -980,6 +984,7 @@ export class ServiceNowClient {
     query?: string,
     opts?: { having?: string }
   ): Promise<any> {
+    validateTableName(table);
     await this.authenticate();
     const params = new URLSearchParams();
     if (groupBy) params.set('sysparm_group_by', groupBy);
@@ -1017,6 +1022,7 @@ export class ServiceNowClient {
 
   /** Return the number of records matching an (optional) encoded query — a single lightweight stats call. */
   async getRecordCount(table: string, query?: string): Promise<number> {
+    validateTableName(table);
     await this.authenticate();
     const params = new URLSearchParams();
     params.set('sysparm_count', 'true');

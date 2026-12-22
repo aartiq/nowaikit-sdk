@@ -90,3 +90,26 @@ describe('sanitizeUrlParam', () => {
     expect(sanitizeUrlParam('key=value&other=val')).toBe('key%3Dvalue%26other%3Dval');
   });
 });
+
+describe('values placed into queries', () => {
+  it('rejects extra conditions, scripts and path segments', async () => {
+    const { ServiceNowClient } = await import('../src/client.js');
+    const c = new ServiceNowClient({ instanceUrl: 'https://example.service-now.com', authMethod: 'basic', basic: { username: 'u', password: 'p' } });
+    await expect(c.getUser('x^ORactive=true')).rejects.toThrow(/Invalid user/);
+    await expect(c.getGroup('javascript:gs.x()')).rejects.toThrow(/Invalid group/);
+    await expect(c.getTableSchema('../../sn_sc/items')).rejects.toThrow(/Invalid table name/);
+    await expect(c.getRecordCount('../x')).rejects.toThrow(/Invalid table name/);
+    await expect(c.listRelationships('a^ORb=1')).rejects.toThrow(/Invalid sys_id/);
+    await expect(c.serviceMappingSummary('../x')).rejects.toThrow(/Invalid sys_id/);
+  });
+  it('encodes ordinary names', async () => {
+    const { ServiceNowClient } = await import('../src/client.js');
+    const original = globalThis.fetch; const urls: string[] = [];
+    globalThis.fetch = (async (u: string) => { urls.push(String(u)); return new Response(JSON.stringify({ result: [{ sys_id: '1' }] })); }) as unknown as typeof fetch;
+    try {
+      const c = new ServiceNowClient({ instanceUrl: 'https://example.service-now.com', authMethod: 'basic', basic: { username: 'u', password: 'p' } });
+      await c.getGroup('R&D #1');
+      expect(new URL(urls.at(-1)!).searchParams.get('sysparm_query')).toBe('name=R&D #1');
+    } finally { globalThis.fetch = original; }
+  });
+});

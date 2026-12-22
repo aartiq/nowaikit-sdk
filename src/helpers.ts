@@ -22,6 +22,14 @@ export function validateSysId(sysId: string): string {
   return sysId;
 }
 
+/** A value that goes into an encoded query: `^` would start another condition, so it is not accepted. */
+export function validateQueryValue(value: string, what = 'value'): string {
+  if (typeof value !== 'string' || !value.trim() || /[\^\r\n]/.test(value) || /^\s*javascript:/i.test(value)) {
+    throw new ServiceNowError(`Invalid ${what}: "${String(value).slice(0, 80)}". It cannot be empty or contain "^".`, 'VALIDATION_ERROR');
+  }
+  return value;
+}
+
 /** Allowlist of safe GlideSystem functions permitted in javascript: query expressions */
 const SAFE_GS_PATTERN = /^javascript:gs\.(getUserID|beginningOfToday|endOfToday|beginningOfYesterday|endOfYesterday|beginningOfLastMonth|endOfLastMonth|beginningOfThisMonth|endOfThisMonth|beginningOfThisQuarter|endOfThisQuarter|beginningOfThisYear|endOfThisYear|beginningOfNextMonth|endOfNextMonth|beginningOfLast7Days|endOfLast7Days|beginningOfLastYear|endOfLastYear|daysAgo|hoursAgo|minutesAgo|monthsAgo|quartersAgo|yearsAgo|now|dateGenerate)\([\d,\s'":-]*\)$/i;
 
