@@ -1,6 +1,6 @@
 {
   "name": "nowaikit-sdk",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Lightweight ServiceNow REST API client and agent tools: zero dependencies, TypeScript-first",
   "type": "module",
   "main": "dist/index.js",

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-23
+
+Minor fixes and enhancements.
+
 ## [2.4.0] - 2026-12-22
 
 ### Added
