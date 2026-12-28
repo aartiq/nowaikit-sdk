@@ -34,7 +34,7 @@ describe('executeScript', () => {
     let polls = 0;
     const calls = mockFetch((c) => {
       if (c.method === 'POST' && c.url.includes('/table/sysauto_script')) return ok({ result: { sys_id: SYS } });
-      if (c.method === 'GET' && c.url.includes('/table/sys_properties')) {
+      if (c.method === 'GET' && c.url.includes('/table/sys_user_preference')) {
         polls++;
         return ok({ result: polls < 2 ? [] : [{ sys_id: SYS, value: JSON.stringify({ ok: true, result: { n: 3 }, error: null }) }] });
       }
@@ -47,9 +47,9 @@ describe('executeScript', () => {
     const job = calls.find((c) => c.url.includes('/table/sysauto_script'))!;
     expect(job.body.run_type).toBe('once');
     expect(job.body.script).toContain('return { n: 3 };');
-    expect(job.body.script).toContain('gs.setProperty("nowaikit.exec.');
+    expect(job.body.script).toContain('__p.name = "nowaikit.exec.');
     expect(job.body.script).toContain('deleteRecord()');
-    expect(calls.some((c) => c.method === 'DELETE' && c.url.includes(`/table/sys_properties/${SYS}`))).toBe(true);
+    expect(calls.some((c) => c.method === 'DELETE' && c.url.includes(`/table/sys_user_preference/${SYS}`))).toBe(true);
     // Never the old, non-existent table
     expect(calls.some((c) => c.url.includes('sys_script_execution'))).toBe(false);
   });

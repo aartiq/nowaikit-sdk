@@ -33,6 +33,9 @@ import { buildBatchPayload, parseBatchResponse, BATCH_MAX_REQUESTS } from './bat
 import { base64Encode, base64FromBytes, bytesFromBase64 } from './encoding.js';
 import { withoutSecrets } from './secrets.js';
 
+/** ServiceNow keeps at most 65,000 characters in a user preference. */
+const MAX_SCRIPT_RESULT = 64_000;
+
 /** Minimal view of response headers the client reads. */
 type ResponseHeaders = { get(name: string): string | null };
 
@@ -1287,12 +1290,20 @@ export class ServiceNowClient {
   private async executeViaScheduledJob(script: string, scope: string, options: ExecuteScriptOptions): Promise<ScriptExecResult> {
     const runId = `nwk_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e9).toString(36)}`;
     const jobName = `NowAIKit exec ${runId}`;
-    const prop = `nowaikit.exec.${runId}`;
+    const pref = `nowaikit.exec.${runId}`;
+    // The result travels in a user preference of the person who runs the script. Not in a system property:
+    // adding or deleting one clears the cache on every node and lands in the current update set.
     const wrapper =
       `var __r, __e = null;\n` +
       `try { __r = (function(){\n${script}\n})(); } catch (e) { __e = '' + e; }\n` +
-      `try { gs.setProperty(${JSON.stringify(prop)}, JSON.stringify({ ok: __e === null, result: (__r === undefined ? null : __r), error: __e })); } catch (ig) {}\n` +
-      `try { var __j = new GlideRecord('sysauto_script'); if (__j.get('name', ${JSON.stringify(jobName)})) { __j.active = false; __j.deleteRecord(); } } catch (ig) {}\n`;
+      `var __j = new GlideRecord('sysauto_script'); var __has = __j.get('name', ${JSON.stringify(jobName)});\n` +
+      `try {\n` +
+      `  var __v = JSON.stringify({ ok: __e === null, result: (__r === undefined ? null : __r), error: __e });\n` +
+      `  if (__v.length > ${MAX_SCRIPT_RESULT}) __v = JSON.stringify({ ok: false, result: null, error: 'The script ran, but its result is too long to return (' + __v.length + ' characters, the limit is ${MAX_SCRIPT_RESULT}). Return less, for example a count or the first rows.' });\n` +
+      `  var __u = new GlideRecord('sys_user'); var __owner = (__has && __u.get('user_name', '' + __j.sys_created_by)) ? '' + __u.sys_id : gs.getUserID();\n` +
+      `  var __p = new GlideRecord('sys_user_preference'); __p.initialize(); __p.name = ${JSON.stringify(pref)}; __p.user = __owner; __p.type = 'string'; __p.value = __v; __p.insert();\n` +
+      `} catch (ig) {}\n` +
+      `try { if (__has) { __j.active = false; __j.deleteRecord(); } } catch (ig) {}\n`;
     const nowGmt = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
     let jobSysId: string | undefined;
@@ -1316,10 +1327,10 @@ export class ServiceNowClient {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, pollMs));
-      const res = await this.queryRecords({ table: 'sys_properties', query: `name=${prop}`, fields: 'sys_id,value', limit: 1 });
+      const res = await this.queryRecords({ table: 'sys_user_preference', query: `name=${pref}`, fields: 'sys_id,value', limit: 1 });
       if (res.count > 0) {
         const rec = res.records[0];
-        try { await this.deleteRecord('sys_properties', String(rec.sys_id)); } catch { /* leave it */ }
+        try { await this.deleteRecord('sys_user_preference', String(rec.sys_id)); } catch { /* leave it */ }
         let parsed: { ok?: boolean; result?: unknown; error?: string | null };
         try { parsed = JSON.parse(String(rec.value)); } catch { parsed = { ok: true, result: rec.value }; }
         const ok = parsed.ok !== false;

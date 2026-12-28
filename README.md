@@ -108,7 +108,7 @@ console.log(created.status_code, created.body);
 
 ## Server-side scripts
 
-ServiceNow has no REST endpoint for background scripts, so `executeScript` works the way the NowAIKit MCP server does. By default it creates a one-time scheduled job that runs the script, stores the result in a temporary property and deletes itself; the SDK reads the result and removes the property. That needs admin rights in practice, runs in the global scope and usually takes 10 to 60 seconds. If you have installed a Scripted REST API for scripts, set `scriptExecEndpoint` (or `SCRIPT_EXEC_ENDPOINT`) and the SDK posts to it instead.
+ServiceNow has no REST endpoint for background scripts, so `executeScript` works the way the NowAIKit MCP server does. By default it creates a one-time scheduled job that runs the script, leaves the result in a temporary user preference and deletes itself; the SDK reads the result and removes the preference. Nothing is added to your update set. That needs admin rights in practice, runs in the global scope and usually takes 10 to 60 seconds. If you have installed a Scripted REST API for scripts, set `scriptExecEndpoint` (or `SCRIPT_EXEC_ENDPOINT`) and the SDK posts to it instead.
 
 ```ts
 const run = await sn.executeScript("var ga = new GlideAggregate('incident'); ga.addAggregate('COUNT'); ga.query(); ga.next(); return ga.getAggregate('COUNT');");
