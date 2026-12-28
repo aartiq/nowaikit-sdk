@@ -502,7 +502,7 @@ export class ServiceNowClient {
         const sample = response.result[0];
         return { table: tableName, columns: Object.keys(sample).map(key => ({ element: key, value_sample: sample[key] })) };
       }
-      // Empty table — fall back to the real dictionary so callers still get columns.
+      // Empty table: fall back to the real dictionary so callers still get columns.
       try {
         const dict = await this.getDictionary(tableName);
         return { table: tableName, columns: dict.columns.map((c) => ({ element: c.element, value_sample: null })) };
@@ -533,7 +533,7 @@ export class ServiceNowClient {
   }
 
   /**
-   * Return the real column dictionary for a table from `sys_dictionary` —
+   * Return the real column dictionary for a table from `sys_dictionary` -
    * type, label, mandatory, read-only, reference target, max length, default.
    * Includes inherited columns from parent tables (resolved via the table hierarchy).
    */
@@ -566,7 +566,7 @@ export class ServiceNowClient {
           default_value: val('default_value') ? String(val('default_value')) : null,
         };
       }).filter((c) => c.element);
-      // Dedupe by element — a child table's override wins over the inherited parent row.
+      // Dedupe by element: a child table's override wins over the inherited parent row.
       const byElement = new Map<string, DictionaryColumn>();
       for (const col of columns) {
         if (!byElement.has(col.element)) byElement.set(col.element, col);
@@ -973,7 +973,7 @@ export class ServiceNowClient {
    * Run an aggregate (stats) query.
    * @param aggregate One of `COUNT`, or `AVG:field` / `SUM:field` / `MIN:field` / `MAX:field`.
    *                  COUNT and a metric can be combined by passing e.g. `COUNT,AVG:duration`.
-   * @param groupBy   Field(s) to group by — comma-separated for multiple groupings. Pass '' for no grouping.
+   * @param groupBy   Field(s) to group by: comma-separated for multiple groupings. Pass '' for no grouping.
    * @param opts      Optional `having` clause: `COUNT>5` or `AVG:duration>=100`, or ServiceNow's own
    *                  `aggregate^field^operator^value` form.
    */
@@ -999,7 +999,7 @@ export class ServiceNowClient {
       const fn = fnRaw.toLowerCase();
       if (fn === 'count') { wantCount = true; continue; }
       if (field && fn in fieldBuckets) { fieldBuckets[fn].push(field); continue; }
-      // Unknown spec — default to count so the call still returns something useful.
+      // Unknown spec: default to count so the call still returns something useful.
       wantCount = true;
     }
     if (wantCount || (!fieldBuckets.avg.length && !fieldBuckets.sum.length && !fieldBuckets.min.length && !fieldBuckets.max.length)) {
@@ -1020,7 +1020,7 @@ export class ServiceNowClient {
     }
   }
 
-  /** Return the number of records matching an (optional) encoded query — a single lightweight stats call. */
+  /** Return the number of records matching an (optional) encoded query: a single lightweight stats call. */
   async getRecordCount(table: string, query?: string): Promise<number> {
     validateTableName(table);
     await this.authenticate();
@@ -1227,7 +1227,7 @@ export class ServiceNowClient {
   }
 
   /**
-   * Alias for batch() — matches the MCP tool naming convention.
+   * Alias for batch(): matches the MCP tool naming convention.
    */
   async batchRequest(operations: Array<{ id: string; method: string; url: string; body?: any }>): Promise<any> {
     const requests: BatchRequestItem[] = operations.map(op => ({

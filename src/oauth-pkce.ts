@@ -1,5 +1,5 @@
 // OAuth 2.1 + PKCE authentication flow
-// Uses native crypto.subtle for SHA-256 — no external dependencies
+// Uses native crypto.subtle for SHA-256: no external dependencies
 
 import type { OAuthTokenResponse } from './types.js';
 
@@ -79,7 +79,7 @@ export async function exchangeCodeForTokens(
   if (!response.ok) {
     const errorText = await response.text();
     throw new Error(
-      `OAuth token exchange failed: ${response.status} ${response.statusText} — ${errorText}`
+      `OAuth token exchange failed: ${response.status} ${response.statusText}, ${errorText}`
     );
   }
 

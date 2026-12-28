@@ -1,4 +1,4 @@
-// @nowaikit/sdk — Lightweight ServiceNow REST API client
+// @nowaikit/sdk: Lightweight ServiceNow REST API client
 // Zero MCP dependency. TypeScript-first. Native fetch.
 
 export { ServiceNowClient, havingClause } from './client.js';

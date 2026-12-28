@@ -87,10 +87,10 @@ export async function* streamSSE(
             currentData += (currentData ? '\n' : '') + value_;
             break;
           case 'id':
-            // ID field — not exposed but parsed per spec
+            // ID field: not exposed but parsed per spec
             break;
           case 'retry':
-            // Retry field — not exposed but parsed per spec
+            // Retry field: not exposed but parsed per spec
             break;
         }
       }

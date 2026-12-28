@@ -1,8 +1,8 @@
-// @nowaikit/sdk/mcp — Host-agnostic tool adapter.
+// @nowaikit/sdk/mcp: Host-agnostic tool adapter.
 //
 // Exposes the SDK's core operations as plain tool descriptors so any MCP host
 // (or the NowAIKit MCP server) can reuse the SDK instead of re-implementing
-// REST/auth/retry. Zero MCP-SDK dependency — descriptors are plain JSON Schema.
+// REST/auth/retry. Zero MCP-SDK dependency: descriptors are plain JSON Schema.
 
 import type { ServiceNowClient } from './client.js';
 

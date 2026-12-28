@@ -8,7 +8,7 @@
  */
 export type AuthMode = 'service-account' | 'per-user' | 'impersonation';
 
-/** OAuth grant type — defaults to 'password' for backward compatibility. */
+/** OAuth grant type: defaults to 'password' for backward compatibility. */
 export type OAuthGrantType = 'password' | 'refresh_token' | 'client_credentials' | 'jwt';
 
 /** Lifecycle hooks for instrumentation, caching, and logging. */
@@ -24,7 +24,7 @@ export interface RequestHooks {
 export interface ServiceNowConfig {
   instanceUrl: string;
   authMethod: 'oauth' | 'basic';
-  /** Execution context — defaults to 'service-account' */
+  /** Execution context: defaults to 'service-account' */
   authMode?: AuthMode;
   /** For impersonation mode: the sys_id of the user to impersonate */
   impersonateUserSysId?: string;
@@ -35,7 +35,7 @@ export interface ServiceNowConfig {
     clientSecret?: string;
     username?: string;
     password?: string;
-    /** Grant type — defaults to 'password'. */
+    /** Grant type: defaults to 'password'. */
     grantType?: OAuthGrantType;
     /** For 'refresh_token' grant. */
     refreshToken?: string;
