@@ -31,6 +31,7 @@ import { ServiceNowError, UnconfirmedWriteError } from './errors.js';
 import { validateTableName, validateSysId, validateQuery, validateQueryValue } from './helpers.js';
 import { buildBatchPayload, parseBatchResponse, BATCH_MAX_REQUESTS } from './batch.js';
 import { base64Encode, base64FromBytes, bytesFromBase64 } from './encoding.js';
+import { withoutSecrets } from './secrets.js';
 
 /** Minimal view of response headers the client reads. */
 type ResponseHeaders = { get(name: string): string | null };
@@ -364,7 +365,7 @@ export class ServiceNowClient {
         this.hooks?.onResponse?.({ url, status: response.status, durationMs: Date.now() - startedAt });
         // DELETE returns 204 with no body; don't treat that as a failure (and retry a delete that worked).
         const emptyBody = response.status === 204 || response.headers?.get?.('content-length') === '0';
-        const data = emptyBody ? undefined : await response.json();
+        const data = emptyBody ? undefined : withoutSecrets(await response.json(), url);
         return { data: data as T, headers: response.headers };
       } catch (error) {
         if (timeout) clearTimeout(timeout);

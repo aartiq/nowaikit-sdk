@@ -1,6 +1,7 @@
 import type { BatchRequestItem, BatchResponseItem, BatchRestRequest, BatchHeader } from './types.js';
 import { ServiceNowError } from './errors.js';
 import { base64Encode, base64Decode } from './encoding.js';
+import { withoutSecrets } from './secrets.js';
 
 /** Maximum operations ServiceNow accepts in one Batch API call. */
 export const BATCH_MAX_REQUESTS = 50;
@@ -106,7 +107,7 @@ export function parseBatchResponse(raw: any): BatchResponseItem[] {
   }
 
   const items: BatchResponseItem[] = raw.serviced_requests.map((item: any) => {
-    const body = decodeBody(item.body, item.body_encoding);
+    const body = withoutSecrets(decodeBody(item.body, item.body_encoding), '/table/sys_properties');
     return {
       id: item.id,
       status_code: Number(item.status_code),
