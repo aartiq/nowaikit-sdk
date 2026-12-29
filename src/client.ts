@@ -816,29 +816,25 @@ export class ServiceNowClient {
   async cmdbHealthDashboard(): Promise<any> {
     await this.authenticate();
     try {
-      const serversUrl = `${this.baseUrl}/api/now/table/cmdb_ci_server?sysparm_fields=sys_id,ip_address,os,serial_number&sysparm_exclude_reference_link=true`;
-      const serversResponse = await this.request<ServiceNowApiResponse<ServiceNowRecord[]>>(serversUrl);
-      const servers = serversResponse.result;
-      const serversWithIp = servers.filter(s => s.ip_address).length;
-      const serversWithOs = servers.filter(s => s.os).length;
-      const serversWithSerial = servers.filter(s => s.serial_number).length;
-
-      const networkUrl = `${this.baseUrl}/api/now/table/cmdb_ci_network_adapter?sysparm_fields=sys_id,ip_address,mac_address&sysparm_limit=100&sysparm_exclude_reference_link=true`;
-      const networkResponse = await this.request<ServiceNowApiResponse<ServiceNowRecord[]>>(networkUrl);
-      const network = networkResponse.result;
-      const networkWithIp = network.filter(n => n.ip_address).length;
-      const networkWithMac = network.filter(n => n.mac_address).length;
-
+      // Counted by the stats API over the whole class. Reading rows would stop at a page and under-report.
+      const [servers, serversWithIp, serversWithOs, serversWithSerial, network, networkWithIp, networkWithMac] = await Promise.all([
+        this.getRecordCount('cmdb_ci_server'),
+        this.getRecordCount('cmdb_ci_server', 'ip_addressISNOTEMPTY'),
+        this.getRecordCount('cmdb_ci_server', 'osISNOTEMPTY'),
+        this.getRecordCount('cmdb_ci_server', 'serial_numberISNOTEMPTY'),
+        this.getRecordCount('cmdb_ci_network_adapter'),
+        this.getRecordCount('cmdb_ci_network_adapter', 'ip_addressISNOTEMPTY'),
+        this.getRecordCount('cmdb_ci_network_adapter', 'mac_addressISNOTEMPTY'),
+      ]);
+      const pct = (part: number, of: number) => (of > 0 ? ((part / of) * 100).toFixed(2) : '0');
       return {
         server_metrics: {
-          total: servers.length, with_ip: serversWithIp, with_os: serversWithOs, with_serial: serversWithSerial,
-          ip_completeness: servers.length > 0 ? ((serversWithIp / servers.length) * 100).toFixed(2) : '0',
-          os_completeness: servers.length > 0 ? ((serversWithOs / servers.length) * 100).toFixed(2) : '0',
+          total: servers, with_ip: serversWithIp, with_os: serversWithOs, with_serial: serversWithSerial,
+          ip_completeness: pct(serversWithIp, servers), os_completeness: pct(serversWithOs, servers),
         },
         network_metrics: {
-          total: network.length, with_ip: networkWithIp, with_mac: networkWithMac,
-          ip_completeness: network.length > 0 ? ((networkWithIp / network.length) * 100).toFixed(2) : '0',
-          mac_completeness: network.length > 0 ? ((networkWithMac / network.length) * 100).toFixed(2) : '0',
+          total: network, with_ip: networkWithIp, with_mac: networkWithMac,
+          ip_completeness: pct(networkWithIp, network), mac_completeness: pct(networkWithMac, network),
         },
       };
     } catch (error) {
@@ -854,8 +850,11 @@ export class ServiceNowClient {
       const serviceUrl = `${this.baseUrl}/api/now/table/cmdb_ci_service/${serviceSysId}?sysparm_exclude_reference_link=true`;
       const serviceResponse = await this.request<ServiceNowApiResponse<ServiceNowRecord>>(serviceUrl);
       const relatedUrl = `${this.baseUrl}/api/now/table/cmdb_rel_ci?sysparm_query=${encodeURIComponent(`parent=${serviceSysId}^ORchild=${serviceSysId}`)}&sysparm_exclude_reference_link=true`;
-      const relatedResponse = await this.request<ServiceNowApiResponse<ServiceNowRecord[]>>(relatedUrl);
-      return { service: serviceResponse.result, related_cis_count: relatedResponse.result.length, related_cis: relatedResponse.result };
+      const [relatedResponse, relatedCount] = await Promise.all([
+        this.request<ServiceNowApiResponse<ServiceNowRecord[]>>(relatedUrl),
+        this.getRecordCount('cmdb_rel_ci', `parent=${serviceSysId}^ORchild=${serviceSysId}`),
+      ]);
+      return { service: serviceResponse.result, related_cis_count: relatedCount, related_cis: relatedResponse.result };
     } catch (error) {
       if (error instanceof ServiceNowError) throw error;
       throw failure(error, `Failed to get service mapping: ${error instanceof Error ? error.message : 'Unknown error'}`, 'QUERY_FAILED');

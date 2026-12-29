@@ -79,4 +79,17 @@ describe('getRecordCount', () => {
     expect(lastUrl).toContain('sysparm_count=true');
     expect(lastUrl).toContain('sysparm_query=active%3Dtrue');
   });
+
+  it('CMDB health counts the whole class and never a page of rows', async () => {
+    const urls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      urls.push(url);
+      const body = { result: { stats: { count: /ISNOTEMPTY/.test(url) ? '9000' : '12000' } } };
+      return Promise.resolve({ ok: true, status: 200, statusText: 'OK', headers: new Map(), json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+    }) as unknown as typeof fetch;
+    const h = await client().cmdbHealthDashboard();
+    expect(h.server_metrics).toMatchObject({ total: 12000, with_ip: 9000, ip_completeness: '75.00' });
+    expect(h.network_metrics.total).toBe(12000);
+    expect(urls.every((u) => u.includes('/api/now/stats/'))).toBe(true);
+  });
 });
